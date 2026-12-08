@@ -150,3 +150,12 @@ class EventQRRegisterSerializer(serializers.Serializer):
     name = serializers.CharField(required=False, allow_blank=True)
     phone = serializers.CharField(required=False, allow_blank=True)
     ticket_type = serializers.ChoiceField(choices=["VIP", "General", "Executive"], required=False, default="General")
+
+
+class EventAssignMembersSerializer(serializers.Serializer):
+    target_event_id = serializers.IntegerField(required=True)
+    source_event_id = serializers.IntegerField(required=False, allow_null=True)
+    assign_all = serializers.BooleanField(required=False, default=False)
+    emails = serializers.ListField(child=serializers.EmailField(), required=False, default=list)
+    user_ids = serializers.ListField(child=serializers.IntegerField(), required=False, default=list)
+    send_email = serializers.BooleanField(required=False, default=True)

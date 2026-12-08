@@ -11,6 +11,7 @@ from .serializers import (
     EventStorySerializer,
     VerifyAccessCodeSerializer,
     EventQRRegisterSerializer,
+    EventAssignMembersSerializer,
 )
 
 
@@ -384,4 +385,172 @@ class EventQRRegisterView(BaseResponseMixin, generics.GenericAPIView):
         return self.created_response(
             data=resp_data,
             message="Registration confirmed! Check your email for confirmation and start chatting in the event group.",
+        )
+
+
+class MyJoinedEventsView(BaseResponseMixin, generics.GenericAPIView):
+    """
+    Mobile App Endpoint:
+    Returns all events the authenticated user is registered for (either via QR scan or admin assignment),
+    so newly assigned events appear automatically without scanning a QR code.
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        from django.db.models import Q
+        from apps.tickets.models import Ticket
+
+        user = request.user
+        event_ids = list(
+            Ticket.objects.filter(
+                Q(user=user) | Q(attendee_email__iexact=user.email)
+            )
+            .exclude(ticket_status="Cancelled")
+            .values_list("event_id", flat=True)
+            .distinct()
+        )
+        events = Event.objects.filter(id__in=event_ids).order_by("-created_at", "-id")
+        serializer = EventSerializer(events, many=True)
+        return self.success_response(
+            data=serializer.data,
+            message="Joined events retrieved successfully",
+        )
+
+
+class EventAssignMembersView(BaseResponseMixin, generics.GenericAPIView):
+    """
+    Admin Endpoint:
+    Assigns selected users (or all members from a source event) into a target event,
+    creating Confirmed tickets, adding them to the target Event Group chat,
+    and optionally sending a confirmation email — no QR scan needed.
+    """
+    serializer_class = EventAssignMembersSerializer
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request):
+        if not request.user.is_staff:
+            return self.error_response(
+                message="Only authorized event admins can assign members to events.",
+                status_code=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        target_event = Event.objects.filter(id=data["target_event_id"]).first()
+        if not target_event:
+            return self.not_found_response(message="Target event not found.")
+
+        from apps.tickets.models import Ticket
+        from apps.accounts.models import UserProfile
+        from apps.message_team.consumers import ensure_event_group_for_event
+        from apps.accounts.utils.send_otp_email import send_event_confirmation_email_async
+        import uuid as _uuid
+
+        User = get_user_model()
+        candidates = {}  # normalized_email -> {"name": ..., "phone": ..., "user": ...}
+
+        # 1. Source event members if assign_all=True
+        if data.get("assign_all") and data.get("source_event_id"):
+            source_tickets = Ticket.objects.filter(event_id=data["source_event_id"]).select_related("user")
+            for t in source_tickets:
+                em = (t.attendee_email or "").strip().lower()
+                if em and em not in candidates:
+                    candidates[em] = {
+                        "name": t.attendee_name or em.split("@")[0].capitalize(),
+                        "phone": t.attendee_phone or "",
+                        "user": t.user,
+                    }
+
+        # 2. Explicit user_ids
+        if data.get("user_ids"):
+            for u in User.objects.filter(id__in=data["user_ids"]):
+                em = (u.email or "").strip().lower()
+                if em and em not in candidates:
+                    prof_name = getattr(getattr(u, "profile", None), "name", "") or ""
+                    candidates[em] = {
+                        "name": prof_name or em.split("@")[0].capitalize(),
+                        "phone": "",
+                        "user": u,
+                    }
+
+        # 3. Explicit emails
+        for raw_em in data.get("emails", []):
+            em = raw_em.strip().lower()
+            if em and em not in candidates:
+                existing_t = Ticket.objects.filter(attendee_email__iexact=em).first()
+                candidates[em] = {
+                    "name": (existing_t.attendee_name if existing_t else "") or em.split("@")[0].capitalize(),
+                    "phone": existing_t.attendee_phone if existing_t else "",
+                    "user": User.objects.filter(email__iexact=em).first(),
+                }
+
+        if not candidates:
+            return self.error_response(
+                message="Please select at least one member or email to assign.",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        assigned_count = 0
+        skipped_count = 0
+        send_email_flag = data.get("send_email", True)
+
+        for em, info in candidates.items():
+            u = info["user"] or User.objects.filter(email__iexact=em).first()
+            if not u:
+                u = User.objects.create(email=em, is_active=True)
+                u.set_password(f"Pass-{_uuid.uuid4().hex[:12]}!")
+                u.save()
+            elif not u.is_active:
+                u.is_active = True
+                u.save(update_fields=["is_active"])
+
+            profile, _ = UserProfile.objects.get_or_create(user=u)
+            if not profile.is_email_verified:
+                profile.is_email_verified = True
+                profile.save(update_fields=["is_email_verified"])
+
+            existing_ticket = Ticket.objects.filter(event=target_event, attendee_email__iexact=em).first()
+            if not existing_ticket:
+                existing_ticket = Ticket.objects.filter(event=target_event, user=u).first()
+
+            if existing_ticket:
+                skipped_count += 1
+                continue
+
+            payment_status = "Paid" if target_event.is_free else "Pending Payment"
+            new_ticket = Ticket.objects.create(
+                event=target_event,
+                user=u,
+                attendee_name=info["name"],
+                attendee_email=em,
+                attendee_phone=info["phone"],
+                ticket_type="General",
+                payment_status=payment_status,
+                registration_status="Confirmed",
+                ticket_status="Unused",
+                access_code=target_event.access_code,
+                price_amount=target_event.price,
+            )
+            assigned_count += 1
+            if send_email_flag:
+                send_event_confirmation_email_async(u, target_event, new_ticket)
+
+        member, conv = ensure_event_group_for_event(target_event)
+
+        return self.success_response(
+            data={
+                "target_event_id": target_event.id,
+                "target_event_name": target_event.name,
+                "assigned_count": assigned_count,
+                "skipped_count": skipped_count,
+                "event_group": {
+                    "id": str(member.id) if member else None,
+                    "conversation_id": str(conv.id) if conv else None,
+                    "name": target_event.name,
+                },
+            },
+            message=f"Assigned {assigned_count} member(s) to {target_event.name}"
+            + (f" ({skipped_count} already in event)" if skipped_count else ""),
         )
