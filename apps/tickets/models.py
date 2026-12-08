@@ -60,7 +60,7 @@ class Ticket(models.Model):
     registration_status = models.CharField(
         max_length=50,
         choices=REGISTRATION_STATUS_CHOICES,
-        default="Pending",
+        default="Confirmed",
     )
     check_in_status = models.CharField(
         max_length=50,
@@ -97,13 +97,11 @@ class Ticket(models.Model):
         return f"{self.ticket_id} - {self.attendee_name} ({self.payment_status} / {self.ticket_status})"
 
     def sync_statuses(self):
-        """Keep legacy registration_status & check_in_status aligned with payment_status & ticket_status."""
+        """Keep registration_status & check_in_status aligned (OTP removed -> Confirmed on scan)."""
         if self.ticket_status == "Cancelled" or self.payment_status == "Payment Rejected":
             self.registration_status = "Cancelled"
-        elif self.payment_status == "Paid":
-            self.registration_status = "Confirmed"
         else:
-            self.registration_status = "Pending"
+            self.registration_status = "Confirmed"
 
         if self.ticket_status == "Used":
             self.check_in_status = "Checked In"
