@@ -25,20 +25,62 @@ def ensure_default_team_members():
             "avatar": "/fallback_avatar.png",
         },
     )
-    TeamMember.objects.get_or_create(
-        id=2,
-        defaults={
-            "name": "Event Group Broadcast",
-            "display_name": "Group: Event Broadcast",
-            "email": "broadcast@ourrealsuccess.com",
-            "role": "Private Event Group (Staff Broadcast)",
-            "online": True,
-            "channel_type": "event-group",
-            "event": event,
-            "avatar": "/fallback_avatar.png",
-        },
-    )
     return member1
+
+
+def ensure_event_group_for_event(event):
+    """Ensures a dedicated WhatsApp-style Event Group TeamMember & shared Conversation exist for an Event."""
+    if not event:
+        return None, None
+
+    member = TeamMember.objects.filter(channel_type="event-group", event=event).first()
+    if not member:
+        member = TeamMember.objects.create(
+            name=f"{event.name} Group",
+            display_name=event.name,
+            email=f"event-{event.id}@ourrealsuccess.com",
+            role=f"Event Group • {event.venue}",
+            online=True,
+            channel_type="event-group",
+            event=event,
+            avatar="/fallback_avatar.png",
+        )
+    else:
+        changed = False
+        if member.display_name != event.name:
+            member.display_name = event.name
+            member.name = f"{event.name} Group"
+            changed = True
+        expected_role = f"Event Group • {event.venue}"
+        if member.role != expected_role:
+            member.role = expected_role
+            changed = True
+        if changed:
+            member.save(update_fields=["name", "display_name", "role"])
+
+    conv = Conversation.objects.filter(
+        team_member=member,
+        channel_type="event-group",
+        user__isnull=True,
+    ).first()
+    if not conv:
+        conv = Conversation.objects.create(
+            team_member=member,
+            channel_type="event-group",
+            user=None,
+            event=event,
+        )
+    elif conv.event_id != event.id:
+        conv.event = event
+        conv.save(update_fields=["event"])
+
+    return member, conv
+
+
+def ensure_all_event_groups():
+    from apps.events.models import Event
+    for ev in Event.objects.all():
+        ensure_event_group_for_event(ev)
 
 
 def get_attendee_display_info(user):
@@ -72,7 +114,16 @@ def get_attendee_display_info(user):
 
 
 def build_ws_payload(conv, msg):
-    display_name, role, avatar = get_attendee_display_info(conv.user)
+    is_group = conv.channel_type == "event-group"
+    if is_group:
+        display_name = conv.event.name if conv.event else conv.team_member.display_name
+        role = f"Event Group • {conv.event.venue}" if conv.event else "Event Group"
+        avatar = "/fallback_avatar.png"
+        attendee_email = ""
+    else:
+        display_name, role, avatar = get_attendee_display_info(conv.user)
+        attendee_email = conv.user.email if conv.user else ""
+
     sender_id = (
         str(msg.sender_staff.id)
         if msg.sender_staff
@@ -86,9 +137,10 @@ def build_ws_payload(conv, msg):
         "sender_user_id": msg.sender_user.id if msg.sender_user else None,
         "attendee_id": f"conv-{conv.id}",
         "attendee_display_name": display_name,
-        "attendee_email": conv.user.email if conv.user else "",
+        "attendee_email": attendee_email,
         "attendee_role": role,
         "attendee_avatar": avatar,
+        "event_id": conv.event_id,
         "event_name": conv.event.name if conv.event else None,
         "is_staff": bool(msg.is_sender),
         "message": {
@@ -135,6 +187,16 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
     except ValueError:
         pass
 
+    if not conv and str(raw_member_id).strip().startswith("evt-"):
+        try:
+            ev_id = int(str(raw_member_id).strip().replace("evt-", ""))
+            from apps.events.models import Event
+            ev = Event.objects.filter(id=ev_id).first()
+            if ev:
+                _, conv = ensure_event_group_for_event(ev)
+        except (ValueError, TypeError):
+            pass
+
     if not conv:
         member = None
         try:
@@ -145,22 +207,28 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
         if not member:
             member = TeamMember.objects.first() or ensure_default_team_members()
 
-        if is_staff:
-            if member.channel_type == "event-group":
-                conv, _ = Conversation.objects.get_or_create(
+        if member.channel_type == "event-group":
+            # Both admin and attendees share the same Event Group conversation
+            conv = Conversation.objects.filter(
+                team_member=member,
+                channel_type="event-group",
+                user__isnull=True,
+            ).first()
+            if not conv:
+                conv = Conversation.objects.create(
                     team_member=member,
                     channel_type="event-group",
                     user=None,
-                    defaults={"event": member.event},
+                    event=member.event,
                 )
-            else:
-                conv = Conversation.objects.filter(team_member=member).order_by("-updated_at").first()
-                if not conv:
-                    conv = Conversation.objects.create(
-                        team_member=member,
-                        channel_type="direct-staff",
-                        event=member.event,
-                    )
+        elif is_staff:
+            conv = Conversation.objects.filter(team_member=member).order_by("-updated_at").first()
+            if not conv:
+                conv = Conversation.objects.create(
+                    team_member=member,
+                    channel_type="direct-staff",
+                    event=member.event,
+                )
         else:
             conv, _ = Conversation.objects.get_or_create(
                 team_member=member,
@@ -279,6 +347,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "attendee_email": event["attendee_email"],
             "attendee_role": event["attendee_role"],
             "attendee_avatar": event["attendee_avatar"],
+            "event_id": event.get("event_id"),
             "event_name": event["event_name"],
             "message": msg_data,
         }

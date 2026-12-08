@@ -53,6 +53,9 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 class TeamMemberSerializer(serializers.ModelSerializer):
     displayName = serializers.CharField(source="display_name")
     channelType = serializers.CharField(source="channel_type")
+    conversationId = serializers.SerializerMethodField()
+    eventId = serializers.SerializerMethodField()
+    memberCount = serializers.SerializerMethodField()
     avatar = serializers.SerializerMethodField()
     eventName = serializers.SerializerMethodField()
     lastMessage = serializers.SerializerMethodField()
@@ -64,6 +67,7 @@ class TeamMemberSerializer(serializers.ModelSerializer):
         model = TeamMember
         fields = [
             "id",
+            "conversationId",
             "name",
             "displayName",
             "email",
@@ -71,7 +75,9 @@ class TeamMemberSerializer(serializers.ModelSerializer):
             "role",
             "online",
             "channelType",
+            "eventId",
             "eventName",
+            "memberCount",
             "lastMessage",
             "lastMessageTime",
             "unreadCount",
@@ -81,18 +87,32 @@ class TeamMemberSerializer(serializers.ModelSerializer):
     def get_avatar(self, obj):
         return obj.avatar or "/fallback_avatar.png"
 
+    def get_eventId(self, obj):
+        return obj.event_id
+
     def get_eventName(self, obj):
         return obj.event.name if obj.event else None
+
+    def get_memberCount(self, obj):
+        if obj.channel_type == "event-group" and obj.event:
+            return obj.event.tickets.count()
+        return 1
+
+    def get_conversationId(self, obj):
+        conv = self._get_conversation(obj)
+        return str(conv.id) if conv else None
 
     def _get_conversation(self, obj):
         request = self.context.get("request")
         user = request.user if request and request.user.is_authenticated else None
-        conv = obj.conversations.first()
+        if obj.channel_type == "event-group":
+            return (
+                obj.conversations.filter(channel_type="event-group", user__isnull=True).first()
+                or obj.conversations.first()
+            )
         if user and not user.is_staff:
-            user_conv = obj.conversations.filter(user=user).first()
-            if user_conv:
-                return user_conv
-        return conv
+            return obj.conversations.filter(user=user).first()
+        return obj.conversations.first()
 
     def get_lastMessage(self, obj):
         conv = self._get_conversation(obj)

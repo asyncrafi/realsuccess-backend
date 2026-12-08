@@ -38,6 +38,11 @@ class EventListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         event = serializer.save()
+        try:
+            from apps.message_team.consumers import ensure_event_group_for_event
+            ensure_event_group_for_event(event)
+        except Exception as e:
+            print(f"⚠️ [EventGroup Create Warning] {e}", flush=True)
         return self.created_response(
             data=self.get_serializer(event).data,
             message="Event created successfully"
@@ -282,15 +287,32 @@ class EventQRRegisterView(BaseResponseMixin, generics.GenericAPIView):
         if not auth_user:
             auth_user = User.objects.filter(email__iexact=email).first()
 
-        profile_name = ""
-        if auth_user and hasattr(auth_user, "profile") and auth_user.profile and getattr(auth_user.profile, "name", None):
-            profile_name = auth_user.profile.name
+        # Direct email join (no OTP): create/activate user immediately
+        if not auth_user:
+            import uuid as _uuid
+            auth_user = User.objects.create(email=email, is_active=True)
+            auth_user.set_password(f"Pass-{_uuid.uuid4().hex[:12]}!")
+            auth_user.save()
+        elif not auth_user.is_active:
+            auth_user.is_active = True
+            auth_user.save(update_fields=["is_active"])
+
+        from apps.accounts.models import UserProfile
+        profile, _ = UserProfile.objects.get_or_create(user=auth_user)
+        if not profile.is_email_verified:
+            profile.is_email_verified = True
+            profile.save(update_fields=["is_email_verified"])
+
+        profile_name = getattr(profile, "name", "") or ""
         attendee_name = (data.get("name") or profile_name or email.split("@")[0].replace(".", " ").capitalize()).strip()
         attendee_phone = (data.get("phone") or "").strip()
         ticket_type = data.get("ticket_type") or "General"
 
         from apps.tickets.models import Ticket
         from apps.tickets.serializers import MyTicketDetailSerializer
+        from apps.message_team.consumers import ensure_event_group_for_event
+        from apps.accounts.utils.send_otp_email import send_event_confirmation_email_async
+        from rest_framework_simplejwt.tokens import RefreshToken
 
         with transaction.atomic():
             existing = Ticket.objects.filter(event=event, attendee_email__iexact=email).first()
@@ -298,37 +320,68 @@ class EventQRRegisterView(BaseResponseMixin, generics.GenericAPIView):
                 existing = Ticket.objects.filter(event=event, user=auth_user).first()
 
             if existing:
-                return self.success_response(
-                    data={
-                        "already_registered": True,
-                        "ticket": MyTicketDetailSerializer(existing).data,
-                    },
-                    message="You are already registered for this event.",
-                    status_code=status.HTTP_200_OK,
+                if not existing.user and auth_user:
+                    existing.user = auth_user
+                    existing.save(update_fields=["user"])
+                ticket = existing
+                already_registered = True
+            else:
+                payment_status = "Paid" if event.is_free else "Pending Payment"
+                ticket = Ticket.objects.create(
+                    event=event,
+                    user=auth_user,
+                    attendee_name=attendee_name,
+                    attendee_email=email,
+                    attendee_phone=attendee_phone,
+                    ticket_type=ticket_type,
+                    payment_status=payment_status,
+                    registration_status="Confirmed",
+                    ticket_status="Unused",
+                    access_code=event.access_code,
+                    price_amount=event.price,
                 )
+                already_registered = False
 
-            payment_status = "Paid" if event.is_free else "Pending Payment"
-            ticket = Ticket.objects.create(
-                event=event,
-                user=auth_user,
-                attendee_name=attendee_name,
-                attendee_email=email,
-                attendee_phone=attendee_phone,
-                ticket_type=ticket_type,
-                payment_status=payment_status,
-                ticket_status="Unused",
-                access_code=event.access_code,
-                price_amount=event.price,
+        # Automatically add user's event to Event Group chat
+        member, conv = ensure_event_group_for_event(event)
+        event_group_data = {
+            "id": str(member.id) if member else None,
+            "conversation_id": str(conv.id) if conv else None,
+            "name": event.name,
+            "event_id": event.id,
+        }
+
+        # Send nice confirmation email in background (no OTP)
+        if not already_registered:
+            send_event_confirmation_email_async(auth_user, event, ticket)
+
+        refresh = RefreshToken.for_user(auth_user)
+        resp_data = {
+            "already_registered": already_registered,
+            "otp_required": False,
+            "user": {
+                "id": auth_user.id,
+                "email": auth_user.email,
+                "name": attendee_name,
+            },
+            "tokens": {
+                "refresh": str(refresh),
+                "access": str(refresh.access_token),
+            },
+            "access": str(refresh.access_token),
+            "refresh": str(refresh),
+            "ticket": MyTicketDetailSerializer(ticket).data,
+            "event_group": event_group_data,
+        }
+
+        if already_registered:
+            return self.success_response(
+                data=resp_data,
+                message="You are already registered for this event and added to the event group.",
+                status_code=status.HTTP_200_OK,
             )
 
         return self.created_response(
-            data={
-                "already_registered": False,
-                "ticket": MyTicketDetailSerializer(ticket).data,
-            },
-            message=(
-                "Registration confirmed! Your free ticket is ready."
-                if event.is_free
-                else "Registration successful! Ticket created with Pending Payment status."
-            ),
+            data=resp_data,
+            message="Registration confirmed! Check your email for confirmation and start chatting in the event group.",
         )

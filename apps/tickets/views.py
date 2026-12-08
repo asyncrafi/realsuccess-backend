@@ -181,40 +181,31 @@ class TicketScanValidateView(BaseResponseMixin, generics.GenericAPIView):
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            if ticket.payment_status != "Paid":
-                return Response(
-                    {
-                        "success": False,
-                        "valid": False,
-                        "scan_status": "PAYMENT_NOT_CONFIRMED",
-                        "message": "Payment Not Confirmed",
-                        "ticket": TicketSerializer(ticket).data,
-                    },
-                    status=status.HTTP_402_PAYMENT_REQUIRED,
-                )
-
             if ticket.ticket_status == "Used" or ticket.check_in_status == "Checked In":
                 return Response(
                     {
                         "success": False,
                         "valid": False,
                         "scan_status": "ALREADY_USED",
-                        "message": "Already Used",
+                        "message": "Already Attended / Checked In",
                         "checked_in_at": ticket.checked_in_at.isoformat() if ticket.checked_in_at else None,
+                        "event_attended_count": ticket.event.tickets.filter(check_in_status="Checked In").count(),
                         "ticket": TicketSerializer(ticket).data,
                     },
                     status=status.HTTP_409_CONFLICT,
                 )
 
-            # Valid, Paid, and Unused -> Check in atomically!
+            # Check in atomically for attendance counting (no payment block)
             ticket.check_in(staff_user=request.user)
+            attended_count = ticket.event.tickets.filter(check_in_status="Checked In").count()
 
         return Response(
             {
                 "success": True,
                 "valid": True,
                 "scan_status": "APPROVED",
-                "message": "Approved / Entry Allowed",
+                "message": "Attended / Checked In",
+                "event_attended_count": attended_count,
                 "ticket": TicketSerializer(ticket).data,
             },
             status=status.HTTP_200_OK,
@@ -235,16 +226,9 @@ class TicketCheckInView(BaseResponseMixin, generics.GenericAPIView):
                 ticket_id = request.data.get("ticket_id")
                 ticket = get_object_or_404(Ticket.objects.select_for_update(), ticket_id=ticket_id)
 
-            if ticket.payment_status != "Paid":
-                return self.error_response(
-                    message="Payment Not Confirmed",
-                    error_code="PAYMENT_NOT_CONFIRMED",
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                )
-
             if ticket.ticket_status == "Used":
                 return self.error_response(
-                    message="Already Used",
+                    message="Already Attended / Checked In",
                     error_code="ALREADY_USED",
                     status_code=status.HTTP_409_CONFLICT,
                 )

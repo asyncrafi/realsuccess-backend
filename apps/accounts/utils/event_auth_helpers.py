@@ -30,7 +30,11 @@ def resolve_event(request, access_code=None, event_id=None, email=None):
     """
     # 1. Explicit parameters
     if access_code:
-        event = Event.objects.filter(access_code__iexact=str(access_code).strip()).first()
+        code_str = str(access_code).strip()
+        event = (
+            Event.objects.filter(qr_registration_token__iexact=code_str).first()
+            or Event.objects.filter(access_code__iexact=code_str).first()
+        )
         if event:
             return event
 
@@ -44,6 +48,16 @@ def resolve_event(request, access_code=None, event_id=None, email=None):
 
     # 2. From request payload / query params
     if request:
+        req_qr = request.data.get("qr_registration_token") or request.query_params.get("qr_registration_token")
+        if req_qr:
+            clean_qr = str(req_qr).strip().rstrip("/").split("/")[-1]
+            event = (
+                Event.objects.filter(qr_registration_token__iexact=clean_qr).first()
+                or Event.objects.filter(access_code__iexact=clean_qr).first()
+            )
+            if event:
+                return event
+
         req_code = (
             request.data.get("access_code")
             or request.data.get("event_access_code")

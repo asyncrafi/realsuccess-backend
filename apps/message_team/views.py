@@ -8,11 +8,13 @@ from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
 from django.conf import settings
 from django.shortcuts import get_object_or_404
+from django.db.models import Q
 from apps.core.utils.mixins import BaseResponseMixin
 from .models import TeamMember, Conversation
 from .serializers import TeamMemberSerializer, ChatMessageSerializer, SendMessageRequestSerializer
 from .consumers import (
     ensure_default_team_members,
+    ensure_all_event_groups,
     get_attendee_display_info,
     save_chat_message_sync,
     broadcast_chat_message_sync,
@@ -21,13 +23,14 @@ from .consumers import (
 
 class TeamMemberListMessagesView(BaseResponseMixin, APIView):
     """
-    Get list of team members with their conversations & messages.
+    Get list of event groups & direct conversations with messages.
     Supports both dashboard (?mode=admin or staff JWT) and mobile client.
     """
     permission_classes = [AllowAny]
 
     def get(self, request):
         ensure_default_team_members()
+        ensure_all_event_groups()
         user = request.user if request.user.is_authenticated else None
         is_admin_mode = (
             (user and user.is_staff)
@@ -37,7 +40,48 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
         if is_admin_mode:
             result = []
 
-            # Attendee direct conversations sorted by most recent message
+            # 1. All Event Groups (one per Event)
+            group_convs = (
+                Conversation.objects.filter(
+                    channel_type="event-group",
+                    user__isnull=True,
+                    event__isnull=False,
+                )
+                .select_related("event", "team_member")
+                .prefetch_related("messages")
+                .order_by("-updated_at")
+            )
+
+            for conv in group_convs:
+                last_msg = conv.messages.last()
+                last_msg_text = ""
+                if last_msg:
+                    prefix = f"{last_msg.sender_name}: " if last_msg.sender_name else ""
+                    body = last_msg.text or ("📎 Attachment" if last_msg.attachment_url else "")
+                    last_msg_text = f"{prefix}{body}"
+                member_count = conv.event.tickets.count() if conv.event else 0
+
+                result.append({
+                    "id": f"conv-{conv.id}",
+                    "conversationId": str(conv.id),
+                    "memberId": str(conv.team_member.id),
+                    "name": conv.event.name,
+                    "displayName": conv.event.name,
+                    "email": "",
+                    "avatar": "/fallback_avatar.png",
+                    "role": f"Event Group • {member_count} members",
+                    "online": True,
+                    "channelType": "event-group",
+                    "eventId": conv.event_id,
+                    "eventName": conv.event.name,
+                    "memberCount": member_count,
+                    "lastMessage": last_msg_text,
+                    "lastMessageTime": last_msg.timestamp.strftime("%I:%M %p") if (last_msg and last_msg.timestamp) else "",
+                    "unreadCount": conv.messages.filter(is_read=False, is_sender=False).count(),
+                    "messages": ChatMessageSerializer(conv.messages.all(), many=True, context={"request": request}).data,
+                })
+
+            # 2. Attendee direct conversations sorted by most recent message
             conversations = (
                 Conversation.objects.filter(channel_type="direct-staff")
                 .select_related("user", "event", "team_member")
@@ -64,6 +108,7 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
                     "role": role,
                     "online": True,
                     "channelType": "direct-staff",
+                    "eventId": conv.event_id,
                     "eventName": conv.event.name if conv.event else None,
                     "lastMessage": last_msg_text,
                     "lastMessageTime": last_msg.timestamp.strftime("%I:%M %p") if (last_msg and last_msg.timestamp) else "",
@@ -71,14 +116,65 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
                     "messages": ChatMessageSerializer(conv.messages.all(), many=True, context={"request": request}).data,
                 })
 
-            return self.success_response(data=result, message="Team conversations retrieved successfully")
+            return self.success_response(data=result, message="Team & event group conversations retrieved successfully")
 
         # For Mobile Attendee Client:
-        members = TeamMember.objects.all().select_related("event").prefetch_related("conversations__messages")
+        if user:
+            from apps.tickets.models import Ticket
+            joined_event_ids = list(
+                Ticket.objects.filter(
+                    Q(user=user) | Q(attendee_email__iexact=user.email)
+                ).values_list("event_id", flat=True).distinct()
+            )
+            members = TeamMember.objects.filter(
+                Q(channel_type="direct-staff")
+                | Q(channel_type="event-group", event_id__in=joined_event_ids)
+            ).select_related("event").prefetch_related("conversations__messages")
+        else:
+            members = TeamMember.objects.filter(
+                Q(channel_type="direct-staff") | Q(channel_type="event-group", event__isnull=False)
+            ).select_related("event").prefetch_related("conversations__messages")
+
         serializer = TeamMemberSerializer(members, many=True, context={"request": request})
         return self.success_response(
             data=serializer.data,
-            message="Team members retrieved successfully",
+            message="Team & event group channels retrieved successfully",
+        )
+
+
+class EventGroupListView(BaseResponseMixin, APIView):
+    """
+    Mobile / Dashboard Endpoint:
+    Lists all Event Group chats the authenticated user has joined (via scanning Event QR / holding a ticket),
+    or all Event Groups for staff/admin.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        ensure_all_event_groups()
+        user = request.user if request.user.is_authenticated else None
+
+        if user and not user.is_staff:
+            from apps.tickets.models import Ticket
+            joined_event_ids = list(
+                Ticket.objects.filter(
+                    Q(user=user) | Q(attendee_email__iexact=user.email)
+                ).values_list("event_id", flat=True).distinct()
+            )
+            members = TeamMember.objects.filter(
+                channel_type="event-group",
+                event_id__in=joined_event_ids,
+            ).select_related("event").prefetch_related("conversations__messages")
+        else:
+            members = TeamMember.objects.filter(
+                channel_type="event-group",
+                event__isnull=False,
+            ).select_related("event").prefetch_related("conversations__messages")
+
+        serializer = TeamMemberSerializer(members, many=True, context={"request": request})
+        return self.success_response(
+            data=serializer.data,
+            message="Event groups retrieved successfully",
         )
 
 

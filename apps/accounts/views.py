@@ -26,6 +26,7 @@ from apps.accounts.utils.event_auth_helpers import (
     is_user_verified_for_event,
     mark_user_verified_for_event,
 )
+from apps.accounts.utils.send_otp_email import send_event_confirmation_email_async
 from .models import UserProfile
 from .serializers import (
     RegisterSerializer,
@@ -56,79 +57,84 @@ class RegisterView(BaseResponseMixin, generics.CreateAPIView):
 
     def create(self, request, *args, **kwargs):
         email = (request.data.get("email") or "").strip().lower()
-        access_code = request.data.get("access_code") or request.data.get("event_access_code")
+        name = (request.data.get("name") or "").strip()
+        access_code = (
+            request.data.get("qr_registration_token")
+            or request.data.get("access_code")
+            or request.data.get("event_access_code")
+        )
         event_id = request.data.get("event_id")
 
         if not email:
             return self.error_response(message="Email is required", status_code=status.HTTP_400_BAD_REQUEST)
 
         event = resolve_event(request, access_code=access_code, event_id=event_id, email=email)
-        user = User.objects.filter(email=email).first()
+        user = User.objects.filter(email__iexact=email).first()
 
-        # Check if already verified for this event
-        if is_user_verified_for_event(email, event, user=user):
-            if not user:
-                temp_pw = f"Pass-{uuid.uuid4().hex[:12]}!"
-                user = User.objects.create(email=email, is_active=True)
-                user.set_password(temp_pw)
-                user.save()
-            elif not user.is_active:
-                user.is_active = True
-                user.save()
-
-            mark_user_verified_for_event(email, event, user=user)
-            refresh = RefreshToken.for_user(user)
-            print(f"✅ [Register] User '{email}' already verified for '{event.name if event else 'Event'}'. Bypassing OTP.", flush=True)
-
-            return self.success_response(
-                data={
-                    "email": user.email,
-                    "is_sent": False,
-                    "already_verified": True,
-                    "tokens": {
-                        "refresh": str(refresh),
-                        "access": str(refresh.access_token),
-                    },
-                    "refresh": str(refresh),
-                    "access": str(refresh.access_token),
-                    "event_id": event.id if event else None,
-                    "event_name": event.name if event else None,
-                    "access_code": event.access_code if event else None,
-                },
-                message="Welcome back! You are already verified for this event.",
-                status_code=status.HTTP_200_OK,
-            )
-
-        # User is NOT verified for this event -> Send OTP
+        # Direct email join without OTP: create/activate user immediately
         if not user:
-            serializer = self.get_serializer(data=request.data)
-            if serializer.is_valid():
-                user = serializer.save()
-            else:
-                temp_pw = f"Pass-{uuid.uuid4().hex[:12]}!"
-                user = User.objects.create(email=email, is_active=False)
-                user.set_password(temp_pw)
-                user.save()
-                reg_ser = RegisterSerializer()
-                reg_ser.send_verification_otp(user)
-        else:
-            reg_ser = RegisterSerializer()
-            reg_ser.send_verification_otp(user)
+            temp_pw = request.data.get("password") or f"Pass-{uuid.uuid4().hex[:12]}!"
+            user = User.objects.create(email=email, is_active=True)
+            user.set_password(temp_pw)
+            user.save()
+        elif not user.is_active:
+            user.is_active = True
+            user.save(update_fields=["is_active"])
 
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile_updated = False
+        if not profile.is_email_verified:
+            profile.is_email_verified = True
+            profile_updated = True
+        if name and not profile.name:
+            profile.name = name
+            profile_updated = True
+        if profile_updated:
+            profile.save()
+
+        ticket = mark_user_verified_for_event(email, event, user=user) if event else None
+
+        event_group_data = None
         if event:
-            cache.set(f"pending_event_{email}", event.id, timeout=3600)
+            from apps.message_team.consumers import ensure_event_group_for_event
+            member, conv = ensure_event_group_for_event(event)
+            if member and conv:
+                event_group_data = {
+                    "id": str(member.id),
+                    "conversation_id": str(conv.id),
+                    "name": event.name,
+                    "event_id": event.id,
+                }
+            # Send confirmation email asynchronously (no OTP)
+            send_event_confirmation_email_async(user, event, ticket)
 
-        print(f"📩 [Register] User '{email}' needs verification for '{event.name if event else 'Event'}'. OTP sent.", flush=True)
+        refresh = RefreshToken.for_user(user)
+        print(f"✅ [Direct Join] User '{email}' joined '{event.name if event else 'Event'}' without OTP.", flush=True)
 
         return self.success_response(
             data={
                 "email": user.email,
-                "is_sent": True,
-                "already_verified": False,
+                "is_sent": False,
+                "otp_required": False,
+                "already_verified": True,
+                "user": {
+                    "id": user.id,
+                    "email": user.email,
+                    "name": profile.name or email.split("@")[0].capitalize(),
+                },
+                "tokens": {
+                    "refresh": str(refresh),
+                    "access": str(refresh.access_token),
+                },
+                "refresh": str(refresh),
+                "access": str(refresh.access_token),
                 "event_id": event.id if event else None,
                 "event_name": event.name if event else None,
+                "access_code": event.access_code if event else None,
+                "ticket_id": ticket.ticket_id if ticket else None,
+                "event_group": event_group_data,
             },
-            message="OTP sent to your email. Please check your inbox for verification code.",
+            message="Registration confirmed! Welcome to the event.",
             status_code=status.HTTP_200_OK,
         )
 
