@@ -81,42 +81,7 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
                     "messages": ChatMessageSerializer(conv.messages.all(), many=True, context={"request": request}).data,
                 })
 
-            # 2. Attendee direct conversations sorted by most recent message
-            conversations = (
-                Conversation.objects.filter(channel_type="direct-staff")
-                .select_related("user", "event", "team_member")
-                .prefetch_related("messages")
-                .order_by("-updated_at")
-            )
-
-            for conv in conversations:
-                if not conv.user:
-                    continue
-                display_name, role, avatar = get_attendee_display_info(conv.user)
-                last_msg = conv.messages.last()
-                last_msg_text = ""
-                if last_msg:
-                    last_msg_text = last_msg.text or ("📎 Attachment" if last_msg.attachment_url else "")
-
-                result.append({
-                    "id": f"conv-{conv.id}",
-                    "conversationId": str(conv.id),
-                    "name": conv.user.email,
-                    "displayName": display_name,
-                    "email": conv.user.email,
-                    "avatar": avatar,
-                    "role": role,
-                    "online": True,
-                    "channelType": "direct-staff",
-                    "eventId": conv.event_id,
-                    "eventName": conv.event.name if conv.event else None,
-                    "lastMessage": last_msg_text,
-                    "lastMessageTime": last_msg.timestamp.strftime("%I:%M %p") if (last_msg and last_msg.timestamp) else "",
-                    "unreadCount": conv.messages.filter(is_read=False, is_sender=False).count(),
-                    "messages": ChatMessageSerializer(conv.messages.all(), many=True, context={"request": request}).data,
-                })
-
-            return self.success_response(data=result, message="Team & event group conversations retrieved successfully")
+            return self.success_response(data=result, message="Event group conversations retrieved successfully")
 
         # For Mobile Attendee Client:
         if user:
