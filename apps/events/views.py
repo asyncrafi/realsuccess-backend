@@ -21,8 +21,8 @@ class EventListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
     filter_backends = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_fields = ["status", "venue"]
     search_fields = ["name", "venue", "access_code", "description"]
-    ordering_fields = ["start_date", "created_at", "name"]
-    ordering = ["-start_date"]
+    ordering_fields = ["created_at", "start_date", "name"]
+    ordering = ["-created_at", "-id"]
 
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())

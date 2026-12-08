@@ -32,7 +32,7 @@ class Event(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        ordering = ["-start_date", "-created_at"]
+        ordering = ["-created_at", "-id"]
         verbose_name = "Event"
         verbose_name_plural = "Events"
 
