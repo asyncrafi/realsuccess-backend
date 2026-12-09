@@ -60,6 +60,12 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
                     body = last_msg.text or ("📎 Attachment" if last_msg.attachment_url else "")
                     last_msg_text = f"{prefix}{body}"
                 member_count = conv.event.tickets.count() if conv.event else 0
+                event_avatar = "/fallback_avatar.png"
+                if conv.event and conv.event.banner_image:
+                    rel_url = conv.event.banner_image.url
+                    host = request.get_host()
+                    scheme = "https" if not settings.DEBUG or request.is_secure() or request.META.get("HTTP_X_FORWARDED_PROTO") == "https" else request.scheme
+                    event_avatar = f"{scheme}://{host}{rel_url}" if host and rel_url.startswith("/") else rel_url
 
                 result.append({
                     "id": f"conv-{conv.id}",
@@ -68,7 +74,7 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
                     "name": conv.event.name,
                     "displayName": conv.event.name,
                     "email": "",
-                    "avatar": "/fallback_avatar.png",
+                    "avatar": event_avatar,
                     "role": f"Event Group • {member_count} members",
                     "online": True,
                     "channelType": "event-group",

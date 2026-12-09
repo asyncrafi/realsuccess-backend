@@ -118,7 +118,11 @@ def build_ws_payload(conv, msg):
     if is_group:
         display_name = conv.event.name if conv.event else conv.team_member.display_name
         role = f"Event Group • {conv.event.venue}" if conv.event else "Event Group"
-        avatar = "/fallback_avatar.png"
+        avatar = (
+            conv.event.banner_image.url
+            if (conv.event and conv.event.banner_image)
+            else "/fallback_avatar.png"
+        )
         attendee_email = ""
     else:
         display_name, role, avatar = get_attendee_display_info(conv.user)

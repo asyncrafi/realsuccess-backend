@@ -85,6 +85,15 @@ class TeamMemberSerializer(serializers.ModelSerializer):
         ]
 
     def get_avatar(self, obj):
+        if obj.channel_type == "event-group" and obj.event and obj.event.banner_image:
+            rel_url = obj.event.banner_image.url
+            request = self.context.get("request")
+            if request and rel_url.startswith("/"):
+                from django.conf import settings
+                host = request.get_host()
+                scheme = "https" if not settings.DEBUG or request.is_secure() or request.META.get("HTTP_X_FORWARDED_PROTO") == "https" else request.scheme
+                return f"{scheme}://{host}{rel_url}" if host else rel_url
+            return rel_url
         return obj.avatar or "/fallback_avatar.png"
 
     def get_eventId(self, obj):
