@@ -300,9 +300,6 @@ class EventQRRegisterView(BaseResponseMixin, generics.GenericAPIView):
 
         from apps.accounts.models import UserProfile
         profile, _ = UserProfile.objects.get_or_create(user=auth_user)
-        if not profile.is_email_verified:
-            profile.is_email_verified = True
-            profile.save(update_fields=["is_email_verified"])
 
         profile_name = getattr(profile, "name", "") or ""
         attendee_name = (data.get("name") or profile_name or email.split("@")[0].replace(".", " ").capitalize()).strip()
@@ -506,10 +503,7 @@ class EventAssignMembersView(BaseResponseMixin, generics.GenericAPIView):
                 u.is_active = True
                 u.save(update_fields=["is_active"])
 
-            profile, _ = UserProfile.objects.get_or_create(user=u)
-            if not profile.is_email_verified:
-                profile.is_email_verified = True
-                profile.save(update_fields=["is_email_verified"])
+            UserProfile.objects.get_or_create(user=u)
 
             existing_ticket = Ticket.objects.filter(event=target_event, attendee_email__iexact=em).first()
             if not existing_ticket:

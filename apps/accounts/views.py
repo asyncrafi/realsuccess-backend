@@ -82,15 +82,9 @@ class RegisterView(BaseResponseMixin, generics.CreateAPIView):
             user.save(update_fields=["is_active"])
 
         profile, _ = UserProfile.objects.get_or_create(user=user)
-        profile_updated = False
-        if not profile.is_email_verified:
-            profile.is_email_verified = True
-            profile_updated = True
         if name and not profile.name:
             profile.name = name
-            profile_updated = True
-        if profile_updated:
-            profile.save()
+            profile.save(update_fields=["name"])
 
         ticket = mark_user_verified_for_event(email, event, user=user) if event else None
 
