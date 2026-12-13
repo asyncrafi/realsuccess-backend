@@ -16,6 +16,20 @@ class ResourceListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
     ordering_fields = ["created_at", "download_count", "title"]
     ordering = ["-is_featured", "-created_at"]
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_authenticated and not user.is_staff and not self.request.query_params.get("event"):
+            from django.db.models import Q
+            from apps.tickets.models import Ticket
+            joined_event_ids = list(
+                Ticket.objects.filter(
+                    Q(user=user) | Q(attendee_email__iexact=user.email)
+                ).values_list("event_id", flat=True).distinct()
+            )
+            queryset = queryset.filter(event_id__in=joined_event_ids, status="Published")
+        return queryset
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
