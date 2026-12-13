@@ -110,6 +110,39 @@ class SpeakerListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
     filterset_fields = ["is_keynote_spotlight"]
     search_fields = ["name", "role", "organization", "industry"]
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        event_id = self.request.query_params.get("event")
+        session_id = self.request.query_params.get("session")
+        day_number = self.request.query_params.get("day_number")
+        date_val = self.request.query_params.get("date")
+
+        if session_id:
+            queryset = queryset.filter(sessions__id=session_id)
+        if event_id:
+            queryset = queryset.filter(sessions__event_id=event_id)
+            if not (self.request.user.is_authenticated and self.request.user.is_staff):
+                queryset = queryset.filter(sessions__status="Published")
+        elif not session_id and self.request.user.is_authenticated and not self.request.user.is_staff:
+            from django.db.models import Q
+            from apps.tickets.models import Ticket
+            joined_event_ids = list(
+                Ticket.objects.filter(
+                    Q(user=self.request.user) | Q(attendee_email__iexact=self.request.user.email)
+                ).values_list("event_id", flat=True).distinct()
+            )
+            queryset = queryset.filter(
+                sessions__event_id__in=joined_event_ids,
+                sessions__status="Published",
+            )
+
+        if day_number:
+            queryset = queryset.filter(sessions__day_number=day_number)
+        if date_val:
+            queryset = queryset.filter(sessions__date=date_val)
+
+        return queryset.distinct()
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
