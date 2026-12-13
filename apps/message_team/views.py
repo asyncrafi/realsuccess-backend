@@ -2,7 +2,7 @@ import os
 import uuid
 from rest_framework import status
 from rest_framework.views import APIView
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.parsers import MultiPartParser, FormParser
 from django.core.files.storage import default_storage
 from django.core.files.base import ContentFile
@@ -152,9 +152,10 @@ class EventGroupListView(BaseResponseMixin, APIView):
 class SendChatMessageView(BaseResponseMixin, APIView):
     """
     Send a message to a team member, attendee conversation, or channel.
+    Requires authenticated user (admin or attendee) so sender identity is never anonymous.
     Also broadcasts over WebSockets so both Admin Dashboard & Flutter update in real time.
     """
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def post(self, request):
         serializer = SendMessageRequestSerializer(data=request.data)

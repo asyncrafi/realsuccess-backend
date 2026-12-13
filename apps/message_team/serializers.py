@@ -29,13 +29,16 @@ class ChatMessageSerializer(serializers.ModelSerializer):
         return "admin" if obj.is_sender else "user"
 
     def get_senderName(self, obj):
-        if obj.sender_name and obj.sender_name != "Attendee":
+        if obj.is_sender:
+            return obj.sender_name or "RealSuccess Staff"
+        if obj.sender_name and obj.sender_name.strip().lower() not in ("attendee", "user", ""):
             return obj.sender_name
-        if not obj.is_sender and obj.conversation and obj.conversation.user:
+        target_user = obj.sender_user or (obj.conversation.user if obj.conversation else None)
+        if target_user:
             from .consumers import get_attendee_display_info
-            display_name, _, _ = get_attendee_display_info(obj.conversation.user)
+            display_name, _, _ = get_attendee_display_info(target_user)
             return display_name
-        return obj.sender_name or "Attendee"
+        return obj.sender_name or "Member"
 
     def get_isSender(self, obj):
         request = self.context.get("request")

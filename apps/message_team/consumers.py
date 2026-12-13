@@ -96,13 +96,27 @@ def get_attendee_display_info(user):
 
     profile_name = ""
     if hasattr(user, "profile") and user.profile and getattr(user.profile, "name", None):
-        profile_name = user.profile.name
+        cand = str(user.profile.name).strip()
+        if cand.lower() not in ("user", "attendee", ""):
+            profile_name = cand
+
+    ticket_name = ""
+    if ticket and getattr(ticket, "attendee_name", None):
+        cand = str(ticket.attendee_name).strip()
+        if cand.lower() not in ("user", "attendee", ""):
+            ticket_name = cand
+
+    full_name = (user.get_full_name() or "").strip()
+    if full_name.lower() in ("user", "attendee"):
+        full_name = ""
+
+    email_prefix = user.email.split("@")[0].replace(".", " ").capitalize() if user.email else "Member"
 
     display_name = (
-        (ticket.attendee_name if ticket and ticket.attendee_name else None)
-        or profile_name
-        or user.get_full_name()
-        or (user.email.split("@")[0].capitalize() if user.email else "Attendee")
+        profile_name
+        or ticket_name
+        or full_name
+        or email_prefix
     )
     role = f"Attendee ({ticket.ticket_type} Pass)" if ticket else "Attendee"
     avatar = (
@@ -251,7 +265,7 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
 
     new_msg = ChatMessage.objects.create(
         conversation=conv,
-        sender_user=auth_user if not is_staff else None,
+        sender_user=auth_user,
         sender_staff=conv.team_member if is_staff else None,
         sender_name=sender_name,
         text=text.strip(),
@@ -309,6 +323,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
             return
 
         if msg_type in ("chat_message", "send_message"):
+            if not self.user or not self.user.is_authenticated:
+                await self.send(text_data=json.dumps({
+                    "type": "error",
+                    "code": "AUTH_REQUIRED",
+                    "message": "Session expired. Please log in again to send messages.",
+                }))
+                return
+
             text = (data.get("text") or "").strip()
             member_id = data.get("member_id") or data.get("conversation_id") or "1"
             attachment_url = data.get("attachment_url") or ""
