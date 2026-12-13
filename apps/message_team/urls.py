@@ -3,6 +3,7 @@ from .views import (
     TeamMemberListMessagesView,
     EventGroupListView,
     SendChatMessageView,
+    DeleteChatMessageView,
     ConversationMessagesView,
     ChatAttachmentUploadView,
 )
@@ -13,6 +14,7 @@ urlpatterns = [
     path("team/", TeamMemberListMessagesView.as_view(), name="team-list"),
     path("event-groups/", EventGroupListView.as_view(), name="event-group-list"),
     path("messages/", SendChatMessageView.as_view(), name="send-message"),
+    path("messages/<int:pk>/", DeleteChatMessageView.as_view(), name="delete-message"),
     path("upload/", ChatAttachmentUploadView.as_view(), name="upload-attachment"),
     path("conversations/<uuid:pk>/messages/", ConversationMessagesView.as_view(), name="conversation-messages"),
 ]

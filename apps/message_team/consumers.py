@@ -278,6 +278,62 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
     return conv, new_msg
 
 
+def delete_chat_message_sync(user, message_id):
+    """Deletes a ChatMessage if the user owns it (or is staff). Returns (conv, msg_id, last_msg, last_time, err_code, err_msg)."""
+    if not user or not user.is_authenticated:
+        return None, None, "", "", "AUTH_REQUIRED", "Authentication required"
+
+    msg = (
+        ChatMessage.objects.select_related("conversation", "conversation__event", "conversation__team_member", "conversation__user")
+        .filter(id=message_id)
+        .first()
+    )
+    if not msg:
+        return None, None, "", "", "NOT_FOUND", "Message not found"
+
+    if not user.is_staff and not (msg.sender_user_id == user.id and not msg.is_sender):
+        return None, None, "", "", "FORBIDDEN", "You can only delete your own messages"
+
+    conv = msg.conversation
+    msg_id = msg.id
+    msg.delete()
+
+    last_msg = conv.messages.last()
+    last_msg_text = ""
+    last_msg_time = ""
+    if last_msg:
+        prefix = f"{last_msg.sender_name}: " if last_msg.sender_name else ""
+        body = last_msg.text or ("📎 Attachment" if last_msg.attachment_url else "")
+        last_msg_text = f"{prefix}{body}"
+        last_msg_time = last_msg.timestamp.strftime("%I:%M %p") if last_msg.timestamp else ""
+
+    return conv, msg_id, last_msg_text, last_msg_time, None, None
+
+
+def broadcast_message_deleted_sync(conv, message_id, last_message="", last_message_time=""):
+    """Broadcasts a message_deleted event to admin + target user/group via Redis channel layer."""
+    channel_layer = get_channel_layer()
+    if not channel_layer:
+        return
+    payload = {
+        "type": "chat_message_deleted_event",
+        "conversation_id": str(conv.id),
+        "member_id": str(conv.team_member_id),
+        "channel_type": conv.channel_type,
+        "attendee_id": f"conv-{conv.id}",
+        "event_id": conv.event_id,
+        "message_id": message_id,
+        "last_message": last_message,
+        "last_message_time": last_message_time,
+    }
+
+    async_to_sync(channel_layer.group_send)("chat_admin", payload)
+    if conv.channel_type == "event-group":
+        async_to_sync(channel_layer.group_send)("chat_event_group", payload)
+    elif conv.user:
+        async_to_sync(channel_layer.group_send)(f"chat_user_{conv.user.id}", payload)
+
+
 class ChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.user = self.scope.get("user")
@@ -350,6 +406,51 @@ class ChatConsumer(AsyncWebsocketConsumer):
             elif conv.user:
                 await self.channel_layer.group_send(f"chat_user_{conv.user.id}", payload)
 
+        elif msg_type == "delete_message":
+            if not self.user or not self.user.is_authenticated:
+                await self.send(text_data=json.dumps({
+                    "type": "error",
+                    "code": "AUTH_REQUIRED",
+                    "message": "Session expired. Please log in again to delete messages.",
+                }))
+                return
+
+            raw_msg_id = data.get("message_id")
+            try:
+                message_id = int(raw_msg_id)
+            except (TypeError, ValueError):
+                await self.send(text_data=json.dumps({"type": "error", "message": "Valid message_id is required"}))
+                return
+
+            conv, msg_id, last_msg_text, last_msg_time, err_code, err_msg = await database_sync_to_async(
+                delete_chat_message_sync
+            )(self.user, message_id)
+
+            if err_code:
+                await self.send(text_data=json.dumps({
+                    "type": "error",
+                    "code": err_code,
+                    "message": err_msg,
+                }))
+                return
+
+            payload = {
+                "type": "chat_message_deleted_event",
+                "conversation_id": str(conv.id),
+                "member_id": str(conv.team_member_id),
+                "channel_type": conv.channel_type,
+                "attendee_id": f"conv-{conv.id}",
+                "event_id": conv.event_id,
+                "message_id": msg_id,
+                "last_message": last_msg_text,
+                "last_message_time": last_msg_time,
+            }
+            await self.channel_layer.group_send("chat_admin", payload)
+            if conv.channel_type == "event-group":
+                await self.channel_layer.group_send("chat_event_group", payload)
+            elif conv.user:
+                await self.channel_layer.group_send(f"chat_user_{conv.user.id}", payload)
+
     async def chat_message_event(self, event):
         """Forwards broadcast message to WebSocket client with per-recipient isSender flag."""
         msg_data = dict(event["message"])
@@ -378,3 +479,17 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "message": msg_data,
         }
         await self.send(text_data=json.dumps(out))
+
+    async def chat_message_deleted_event(self, event):
+        """Notifies WebSocket clients when a message has been deleted/unsent."""
+        await self.send(text_data=json.dumps({
+            "type": "message_deleted",
+            "conversation_id": event["conversation_id"],
+            "member_id": event["member_id"],
+            "channel_type": event["channel_type"],
+            "attendee_id": event["attendee_id"],
+            "event_id": event.get("event_id"),
+            "message_id": event["message_id"],
+            "last_message": event.get("last_message", ""),
+            "last_message_time": event.get("last_message_time", ""),
+        }))

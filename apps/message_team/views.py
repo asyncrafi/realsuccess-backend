@@ -18,6 +18,8 @@ from .consumers import (
     get_attendee_display_info,
     save_chat_message_sync,
     broadcast_chat_message_sync,
+    delete_chat_message_sync,
+    broadcast_message_deleted_sync,
 )
 
 
@@ -237,4 +239,34 @@ class ConversationMessagesView(BaseResponseMixin, APIView):
         return self.success_response(
             data=serializer.data,
             message="Messages retrieved successfully",
+        )
+
+
+class DeleteChatMessageView(BaseResponseMixin, APIView):
+    """
+    Delete (unsend) a chat message.
+    Users can delete their own messages; staff can delete any message.
+    Broadcasts `message_deleted` over WebSockets to all connected clients.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, pk):
+        conv, msg_id, last_msg_text, last_msg_time, err_code, err_msg = delete_chat_message_sync(
+            request.user, pk
+        )
+        if err_code == "NOT_FOUND":
+            return self.error_response(message=err_msg, status_code=status.HTTP_404_NOT_FOUND)
+        if err_code == "FORBIDDEN":
+            return self.error_response(message=err_msg, status_code=status.HTTP_403_FORBIDDEN)
+        if err_code:
+            return self.error_response(message=err_msg, status_code=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            broadcast_message_deleted_sync(conv, msg_id, last_msg_text, last_msg_time)
+        except Exception as e:
+            print(f"⚠️ [WS Delete Broadcast Warning] {e}", flush=True)
+
+        return self.success_response(
+            data={"message_id": msg_id, "conversation_id": str(conv.id)},
+            message="Message deleted successfully",
         )
