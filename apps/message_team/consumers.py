@@ -291,7 +291,10 @@ def delete_chat_message_sync(user, message_id):
     if not msg:
         return None, None, "", "", "NOT_FOUND", "Message not found"
 
-    if not user.is_staff and not (msg.sender_user_id == user.id and not msg.is_sender):
+    if user.is_staff:
+        if not msg.is_sender:
+            return None, None, "", "", "FORBIDDEN", "Admins can only delete admin messages"
+    elif not (msg.sender_user_id == user.id and not msg.is_sender):
         return None, None, "", "", "FORBIDDEN", "You can only delete your own messages"
 
     conv = msg.conversation
