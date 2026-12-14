@@ -391,7 +391,12 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 return
 
             text = (data.get("text") or "").strip()
-            member_id = data.get("member_id") or data.get("conversation_id") or "1"
+            member_id = (
+                data.get("member_id")
+                or data.get("conversation_id")
+                or (f"evt-{data['event_id']}" if data.get("event_id") else None)
+                or "1"
+            )
             attachment_url = data.get("attachment_url") or ""
 
             if not text and not attachment_url:
