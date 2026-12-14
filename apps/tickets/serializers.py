@@ -119,9 +119,33 @@ class AttendeeSerializer(serializers.ModelSerializer):
         ]
 
     def get_avatar(self, obj):
+        rel_url = ""
         if obj.attendee_avatar:
-            return obj.attendee_avatar.url
-        return ""
+            rel_url = obj.attendee_avatar.url
+        elif obj.user and hasattr(obj.user, "profile") and obj.user.profile and obj.user.profile.profile_picture:
+            rel_url = obj.user.profile.profile_picture.url
+        elif obj.attendee_email:
+            from apps.accounts.models import UserProfile
+            prof = UserProfile.objects.filter(user__email__iexact=obj.attendee_email).first()
+            if prof and prof.profile_picture:
+                rel_url = prof.profile_picture.url
+
+        if not rel_url:
+            return ""
+
+        request = self.context.get("request")
+        if request and rel_url.startswith("/"):
+            from django.conf import settings
+            host = request.get_host()
+            scheme = (
+                "https"
+                if not settings.DEBUG
+                or request.is_secure()
+                or request.META.get("HTTP_X_FORWARDED_PROTO") == "https"
+                else request.scheme
+            )
+            return f"{scheme}://{host}{rel_url}" if host else rel_url
+        return rel_url
 
     def get_registeredAt(self, obj):
         if obj.created_at:
