@@ -5,6 +5,7 @@ from .views import (
     SendChatMessageView,
     DeleteChatMessageView,
     ConversationMessagesView,
+    MarkConversationReadView,
     ChatAttachmentUploadView,
 )
 
@@ -17,4 +18,5 @@ urlpatterns = [
     path("messages/<int:pk>/", DeleteChatMessageView.as_view(), name="delete-message"),
     path("upload/", ChatAttachmentUploadView.as_view(), name="upload-attachment"),
     path("conversations/<uuid:pk>/messages/", ConversationMessagesView.as_view(), name="conversation-messages"),
+    path("conversations/<uuid:pk>/read/", MarkConversationReadView.as_view(), name="conversation-read"),
 ]

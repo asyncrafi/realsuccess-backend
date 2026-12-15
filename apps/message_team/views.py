@@ -218,6 +218,24 @@ class ConversationMessagesView(BaseResponseMixin, APIView):
         )
 
 
+class MarkConversationReadView(BaseResponseMixin, APIView):
+    """
+    Marks all unread user messages in a conversation as read (used when Admin opens a chat).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        conv = get_object_or_404(Conversation, pk=pk)
+        if request.user.is_staff:
+            conv.messages.filter(is_read=False, is_sender=False).update(is_read=True)
+        else:
+            conv.messages.filter(is_read=False, is_sender=True).update(is_read=True)
+        return self.success_response(
+            data={"conversation_id": str(conv.id), "unreadCount": 0},
+            message="Conversation marked as read",
+        )
+
+
 class DeleteChatMessageView(BaseResponseMixin, APIView):
     """
     Delete (unsend) a chat message.
