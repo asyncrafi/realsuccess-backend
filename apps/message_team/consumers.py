@@ -119,11 +119,11 @@ def get_attendee_display_info(user):
         or email_prefix
     )
     role = f"Attendee ({ticket.ticket_type} Pass)" if ticket else "Attendee"
-    avatar = (
-        ticket.attendee_avatar.url
-        if (ticket and ticket.attendee_avatar)
-        else "/fallback_avatar.png"
-    )
+    avatar = "/fallback_avatar.png"
+    if hasattr(user, "profile") and user.profile and getattr(user.profile, "profile_picture", None):
+        avatar = user.profile.profile_picture.url
+    elif ticket and ticket.attendee_avatar:
+        avatar = ticket.attendee_avatar.url
     return display_name, role, avatar
 
 
@@ -216,46 +216,39 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
             pass
 
     if not conv:
-        member = None
-        try:
-            member = TeamMember.objects.filter(id=int(raw_member_id)).first()
-        except (ValueError, TypeError):
-            pass
-
-        if not member:
-            member = TeamMember.objects.first() or ensure_default_team_members()
-
-        if member.channel_type == "event-group":
-            # Both admin and attendees share the same Event Group conversation
+        staff_member = ensure_default_team_members()
+        if is_staff:
             conv = Conversation.objects.filter(
-                team_member=member,
-                channel_type="event-group",
-                user__isnull=True,
-            ).first()
+                team_member=staff_member,
+                channel_type="direct-staff",
+                user__isnull=False,
+            ).order_by("-updated_at").first()
             if not conv:
                 conv = Conversation.objects.create(
-                    team_member=member,
-                    channel_type="event-group",
-                    user=None,
-                    event=member.event,
-                )
-        elif is_staff:
-            conv = Conversation.objects.filter(team_member=member).order_by("-updated_at").first()
-            if not conv:
-                conv = Conversation.objects.create(
-                    team_member=member,
+                    team_member=staff_member,
                     channel_type="direct-staff",
-                    event=member.event,
+                    event=staff_member.event,
                 )
         else:
             conv, _ = Conversation.objects.get_or_create(
-                team_member=member,
+                team_member=staff_member,
                 user=auth_user,
+                channel_type="direct-staff",
                 defaults={
-                    "channel_type": member.channel_type,
-                    "event": member.event,
+                    "event": staff_member.event,
                 },
             )
+    elif conv.channel_type == "event-group" and not is_staff and auth_user:
+        # Force 1-on-1 direct-staff conversation even if an older client sends an event-group ID
+        staff_member = ensure_default_team_members()
+        conv, _ = Conversation.objects.get_or_create(
+            team_member=staff_member,
+            user=auth_user,
+            channel_type="direct-staff",
+            defaults={
+                "event": conv.event or staff_member.event,
+            },
+        )
 
     if is_staff:
         sender_name = "RealSuccess Staff"
