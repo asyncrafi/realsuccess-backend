@@ -118,8 +118,8 @@ def get_attendee_display_info(user):
         or full_name
         or email_prefix
     )
-    role = f"Attendee ({ticket.ticket_type} Pass)" if ticket else "Attendee"
-    avatar = "/fallback_avatar.png"
+    role = user.email or "Attendee"
+    avatar = ""
     if hasattr(user, "profile") and user.profile and getattr(user.profile, "profile_picture", None):
         avatar = user.profile.profile_picture.url
     elif ticket and ticket.attendee_avatar:
