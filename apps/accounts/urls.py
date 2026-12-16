@@ -20,6 +20,7 @@ from .views import (
     UserProfileGenericView,
     ParmanentAccountDeleteView,
     DeleteUserDataView,
+    RegisterDeviceTokenView,
 )
 
 urlpatterns = [
