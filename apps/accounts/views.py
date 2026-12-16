@@ -659,3 +659,31 @@ class UserProfileGenericView(BaseResponseMixin, RetrieveUpdateAPIView):
 
     def post(self, request, *args, **kwargs):
         return self.put(request, *args, **kwargs)
+
+
+class RegisterDeviceTokenView(BaseResponseMixin, generics.GenericAPIView):
+    """
+    Registers or updates the authenticated user's Firebase Cloud Messaging (FCM) device token
+    for background push notifications.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        fcm_token = (request.data.get("fcm_token") or request.data.get("token") or "").strip()
+        platform = (request.data.get("platform") or request.data.get("device_platform") or "").strip()[:20]
+        if not fcm_token:
+            return self.error_response(
+                message="fcm_token is required",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+
+        profile, _ = UserProfile.objects.get_or_create(user=request.user)
+        profile.fcm_token = fcm_token
+        if platform:
+            profile.device_platform = platform
+        profile.save(update_fields=["fcm_token", "device_platform", "updated_at"])
+
+        return self.success_response(
+            data={"registered": True, "platform": profile.device_platform},
+            message="Device token registered for push notifications",
+        )

@@ -89,6 +89,47 @@ class TermsConditionsAPIView(BaseResponseMixin, APIView):
         )
 
 
+class WebhookSettingsView(BaseResponseMixin, APIView):
+    """
+    Admin endpoint to get, update, or test third-party CRM/Zapier Webhook URLs.
+    """
+    permission_classes = [IsAdminUser]
+
+    def _get_document(self):
+        doc = LegalDocument.objects.first()
+        if not doc:
+            doc = LegalDocument.objects.create()
+        return doc
+
+    def get(self, request):
+        doc = self._get_document()
+        return self.success_response(
+            data={"webhook_urls": doc.webhook_urls or ""},
+            message="Webhook settings retrieved successfully",
+        )
+
+    def put(self, request):
+        doc = self._get_document()
+        urls_val = request.data.get("webhook_urls", "")
+        doc.webhook_urls = str(urls_val).strip()
+        doc.save(update_fields=["webhook_urls", "updated_at"])
+        return self.success_response(
+            data={"webhook_urls": doc.webhook_urls},
+            message="Webhook settings saved successfully",
+        )
+
+    def post(self, request):
+        from apps.core.utils.webhooks import dispatch_webhook
+        dispatch_webhook("webhook.test", {
+            "message": "Test webhook from RealSuccess Admin Dashboard",
+            "triggered_by": request.user.email,
+        })
+        return self.success_response(
+            data={"sent": True},
+            message="Test webhook dispatched to configured URLs",
+        )
+
+
 def privacy_policy_page(request):
     """Public HTML page for App Store and Google Play compliance."""
     from django.shortcuts import render

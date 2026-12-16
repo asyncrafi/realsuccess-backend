@@ -268,6 +268,31 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
 
     conv.updated_at = timezone.now()
     conv.save(update_fields=["updated_at"])
+
+    # Trigger background FCM push notification
+    try:
+        from apps.core.utils.push_notifications import send_push_to_users
+        from django.contrib.auth import get_user_model
+        preview = (new_msg.text or ("📎 Attachment" if new_msg.attachment_url else ""))[:120]
+        if is_staff and conv.user_id:
+            send_push_to_users(
+                [conv.user_id],
+                title="RealSuccess Staff",
+                body=preview,
+                data={"type": "chat_message", "conversation_id": str(conv.id)},
+            )
+        elif not is_staff:
+            U = get_user_model()
+            staff_ids = list(U.objects.filter(is_staff=True, is_active=True).values_list("id", flat=True))
+            send_push_to_users(
+                staff_ids,
+                title=sender_name,
+                body=preview,
+                data={"type": "chat_message", "conversation_id": str(conv.id)},
+            )
+    except Exception:
+        pass
+
     return conv, new_msg
 
 

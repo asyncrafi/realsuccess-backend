@@ -98,6 +98,29 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
         except Exception:
             pass
 
+        # Send FCM push notification to market/event attendees (or all attendees if event=None)
+        try:
+            from apps.core.utils.push_notifications import send_push_to_users
+            from apps.tickets.models import Ticket
+            from django.contrib.auth import get_user_model
+            if announcement.event_id:
+                target_uids = list(
+                    Ticket.objects.filter(event_id=announcement.event_id, user__isnull=False)
+                    .values_list("user_id", flat=True)
+                    .distinct()
+                )
+            else:
+                U = get_user_model()
+                target_uids = list(U.objects.filter(is_staff=False, is_active=True).values_list("id", flat=True))
+            send_push_to_users(
+                target_uids,
+                title=announcement.title,
+                body=(announcement.content or "")[:140],
+                data={"type": "new_announcement", "announcement_id": str(announcement.id)},
+            )
+        except Exception:
+            pass
+
         return self.created_response(
             data=data,
             message="Announcement created successfully"

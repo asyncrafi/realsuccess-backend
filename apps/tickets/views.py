@@ -125,7 +125,7 @@ class TicketScanValidateView(BaseResponseMixin, generics.GenericAPIView):
         event_id = serializer.validated_data.get("event_id")
 
         # Enforce separation: Event registration QR cannot be used for entrance
-        if raw_token.upper().startswith("EVT-") or "realsuccess://event/" in raw_token.lower():
+        if raw_token.upper().startswith("EVT-") or "realsuccess://event/" in raw_token.lower() or "/join/" in raw_token.lower():
             return self.error_response(
                 message="Invalid Ticket: This is an event registration QR code, not an entry ticket.",
                 error_code="INVALID_TICKET",

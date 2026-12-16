@@ -9,6 +9,11 @@ class LegalDocument(models.Model):
     terms_conditions_content = models.TextField(
         default="<h2>Terms & Conditions</h2><p>By accessing or using the RealSuccess platform, you agree to be bound by these terms.</p>"
     )
+    webhook_urls = models.TextField(
+        blank=True,
+        default="",
+        help_text="Comma or newline-separated third-party CRM/Zapier webhook URLs",
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

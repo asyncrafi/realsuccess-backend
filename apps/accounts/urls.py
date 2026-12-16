@@ -65,6 +65,7 @@ urlpatterns = [
     # Profile endpoints
     path("profile/update/", ProfileUpdateView.as_view(), name="profile-update"),
     path("profile/", UserProfileGenericView.as_view(), name="user-profile"),
+    path("device-token/", RegisterDeviceTokenView.as_view(), name="register-device-token"),
     path(
         "profile/verify-email-change/",
         VerifyEmailChangeView.as_view(),

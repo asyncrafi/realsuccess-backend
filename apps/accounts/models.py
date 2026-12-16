@@ -140,6 +140,8 @@ class UserProfile(models.Model):
     profile_picture = models.ImageField(
         upload_to="accounts/profile_pictures/", blank=True, null=True
     )
+    fcm_token = models.CharField(max_length=512, blank=True, default="")
+    device_platform = models.CharField(max_length=20, blank=True, default="")
 
     last_active = models.DateTimeField(auto_now=True)
 
