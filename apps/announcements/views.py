@@ -22,7 +22,12 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
     def get_queryset(self):
         queryset = super().get_queryset()
         user = self.request.user
-        if user.is_authenticated and not user.is_staff and not self.request.query_params.get("event"):
+        event_param = self.request.query_params.get("event")
+        if event_param:
+            from django.db.models import Q
+            return queryset.filter(Q(event_id=event_param) | Q(event__isnull=True), status="Published") if (user.is_authenticated and not user.is_staff) else queryset.filter(event_id=event_param)
+
+        if user.is_authenticated and not user.is_staff:
             from django.db.models import Q
             from apps.tickets.models import Ticket
             joined_event_ids = list(
@@ -30,8 +35,10 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
                     Q(user=user) | Q(attendee_email__iexact=user.email)
                 ).values_list("event_id", flat=True).distinct()
             )
-            if joined_event_ids:
-                queryset = queryset.filter(event_id__in=joined_event_ids, status="Published")
+            queryset = queryset.filter(
+                Q(event_id__in=joined_event_ids) | Q(event__isnull=True),
+                status="Published",
+            )
         return queryset
 
     def list(self, request, *args, **kwargs):

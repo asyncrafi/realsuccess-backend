@@ -33,7 +33,7 @@ class AnnouncementAttachmentSerializer(serializers.ModelSerializer):
 
 class AnnouncementSerializer(serializers.ModelSerializer):
     event = serializers.PrimaryKeyRelatedField(queryset=Event.objects.all(), required=False, allow_null=True)
-    eventName = serializers.CharField(source="event.name", read_only=True)
+    eventName = serializers.SerializerMethodField()
     publishedBy = serializers.CharField(source="published_by", required=False, default="Admin")
     date = serializers.SerializerMethodField()
     attachments = AnnouncementAttachmentSerializer(many=True, read_only=True)
@@ -62,6 +62,9 @@ class AnnouncementSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_eventName(self, obj):
+        return obj.event.name if obj.event else "All Events"
+
     def get_is_one_way(self, obj):
         return True
 
@@ -71,11 +74,6 @@ class AnnouncementSerializer(serializers.ModelSerializer):
         return ""
 
     def create(self, validated_data):
-        if not validated_data.get("event"):
-            ev = Event.objects.first()
-            if not ev:
-                ev = Event.objects.create(name="RealSuccess Main Event", access_code="RS-MAIN-001")
-            validated_data["event"] = ev
         if not validated_data.get("published_by"):
             validated_data["published_by"] = "Admin"
         return super().create(validated_data)

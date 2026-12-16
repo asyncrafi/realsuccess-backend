@@ -13,7 +13,13 @@ class Announcement(models.Model):
         ("Draft", "Draft"),
     )
 
-    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name="announcements")
+    event = models.ForeignKey(
+        Event,
+        on_delete=models.CASCADE,
+        related_name="announcements",
+        null=True,
+        blank=True,
+    )
     title = models.CharField(max_length=255)
     category = models.CharField(max_length=100, default="Schedule Update")
     priority = models.CharField(max_length=50, choices=PRIORITY_CHOICES, default="Important")

@@ -87,6 +87,7 @@ class TeamMemberListMessagesView(BaseResponseMixin, APIView):
                     "id": f"conv-{conv.id}",
                     "conversationId": str(conv.id),
                     "memberId": str(conv.team_member.id),
+                    "userId": conv.user_id,
                     "name": conv.user.email or display_name,
                     "displayName": display_name,
                     "email": conv.user.email or "",
