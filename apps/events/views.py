@@ -349,9 +349,29 @@ class EventQRRegisterView(BaseResponseMixin, generics.GenericAPIView):
             "event_id": event.id,
         }
 
-        # Send nice confirmation email in background (no OTP)
+        # Ensure 1-on-1 direct-staff conversation exists for this attendee
+        from apps.message_team.consumers import ensure_default_team_members
+        from apps.message_team.models import Conversation
+        staff_member = ensure_default_team_members()
+        Conversation.objects.get_or_create(
+            team_member=staff_member,
+            user=auth_user,
+            channel_type="direct-staff",
+            defaults={"event": event},
+        )
+
+        # Send nice confirmation email in background (no OTP) & fire webhook
         if not already_registered:
             send_event_confirmation_email_async(auth_user, event, ticket)
+            from apps.core.utils.webhooks import dispatch_webhook
+            dispatch_webhook("event.registered", {
+                "event_id": event.id,
+                "event_name": event.name,
+                "ticket_id": ticket.ticket_id,
+                "attendee_name": attendee_name,
+                "attendee_email": email,
+                "registered_at": ticket.created_at.isoformat() if ticket.created_at else None,
+            })
 
         refresh = RefreshToken.for_user(auth_user)
         resp_data = {
@@ -548,3 +568,118 @@ class EventAssignMembersView(BaseResponseMixin, generics.GenericAPIView):
             message=f"Assigned {assigned_count} member(s) to {target_event.name}"
             + (f" ({skipped_count} already in event)" if skipped_count else ""),
         )
+
+
+class SmartJoinLandingView(generics.GenericAPIView):
+    """
+    Smart QR / App Download Landing Page:
+    GET /join/<token>/
+    - If the RealSuccess app is installed, Universal/App Links (or realsuccess://event/<token>) open the app directly.
+    - Otherwise, displays the Event details and App Store / Google Play download buttons with deferred referrer token.
+    """
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, token):
+        from django.http import HttpResponse
+        from django.conf import settings
+        from django.utils.html import escape
+        from urllib.parse import quote
+
+        clean_token = (token or "").strip().rstrip("/")
+        event = (
+            Event.objects.filter(qr_registration_token__iexact=clean_token).first()
+            or Event.objects.filter(access_code__iexact=clean_token).first()
+        )
+        qr_token = event.qr_registration_token if event else clean_token
+        event_name = escape(event.name if event else "RealSuccess Event")
+        event_venue = escape(event.venue if (event and event.venue) else "Event Venue")
+        event_date = ""
+        if event and event.start_date:
+            if event.end_date and event.end_date != event.start_date:
+                event_date = f"{event.start_date.strftime('%d %b %Y')} - {event.end_date.strftime('%d %b %Y')}"
+            else:
+                event_date = event.start_date.strftime("%d %B %Y")
+
+        deep_link = f"realsuccess://event/{escape(qr_token)}"
+        ios_url = getattr(settings, "IOS_APP_STORE_URL", "https://apps.apple.com/")
+        android_base = getattr(settings, "ANDROID_PLAY_STORE_URL", "https://play.google.com/store/apps")
+        sep = "&" if "?" in android_base else "?"
+        android_url = f"{android_base}{sep}referrer={quote(f'qr_token={qr_token}')}"
+
+        html = f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{event_name} — RealSuccess</title>
+  <style>
+    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #f3f6fb; margin: 0; padding: 24px; display: flex; align-items: center; justify-content: center; min-height: 100vh; color: #111827; }}
+    .card {{ background: #fff; border-radius: 24px; max-width: 420px; width: 100%; padding: 32px 24px; box-shadow: 0 20px 45px rgba(15, 23, 42, 0.08); text-align: center; }}
+    .badge {{ display: inline-block; background: #e0edff; color: #1d4ed8; font-size: 12px; font-weight: 700; padding: 6px 14px; border-radius: 999px; margin-bottom: 14px; }}
+    h1 {{ font-size: 22px; margin: 0 0 8px; }}
+    .meta {{ color: #6b7280; font-size: 14px; margin: 4px 0; }}
+    .btn {{ display: block; width: 100%; box-sizing: border-box; padding: 14px 18px; border-radius: 999px; font-weight: 600; font-size: 15px; text-decoration: none; margin-top: 12px; }}
+    .btn-primary {{ background: #1d4ed8; color: #fff; }}
+    .btn-secondary {{ background: #111827; color: #fff; }}
+    .btn-outline {{ background: #f8fafc; color: #111827; border: 1px solid #e2e8f0; }}
+    .note {{ font-size: 12px; color: #9ca3af; margin-top: 18px; }}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">RealSuccess Event Pass</div>
+    <h1>{event_name}</h1>
+    <p class="meta">{escape(event_date)}</p>
+    <p class="meta">{event_venue}</p>
+    <a class="btn btn-primary" href="{deep_link}">Open in RealSuccess App</a>
+    <a class="btn btn-secondary" href="{ios_url}">Download on App Store (iOS)</a>
+    <a class="btn btn-outline" href="{android_url}">Get it on Google Play (Android)</a>
+    <p class="note">Once installed, your event will load automatically.</p>
+  </div>
+  <script>
+    setTimeout(function() {{ window.location.href = "{deep_link}"; }}, 300);
+  </script>
+</body>
+</html>"""
+        return HttpResponse(html, content_type="text/html")
+
+
+class AppleAppSiteAssociationView(generics.GenericAPIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from django.http import JsonResponse
+        from django.conf import settings
+        app_id = getattr(settings, "IOS_APP_ID", "TEAMID.com.realsuccess.app")
+        return JsonResponse({
+            "applinks": {
+                "apps": [],
+                "details": [
+                    {
+                        "appID": app_id,
+                        "paths": ["/join/*"],
+                    }
+                ],
+            }
+        })
+
+
+class AndroidAssetLinksView(generics.GenericAPIView):
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request):
+        from django.http import JsonResponse
+        from django.conf import settings
+        pkg = getattr(settings, "ANDROID_PACKAGE_NAME", "com.realsuccess.app")
+        raw_fps = getattr(settings, "ANDROID_SHA256_FINGERPRINTS", "") or ""
+        fps = [fp.strip() for fp in raw_fps.split(",") if fp.strip()]
+        return JsonResponse([
+            {
+                "relation": ["delegate_permission/common.handle_all_urls"],
+                "target": {
+                    "namespace": "android_app",
+                    "package_name": pkg,
+                    "sha256_cert_fingerprints": fps,
+                },
+            }
+        ], safe=False)

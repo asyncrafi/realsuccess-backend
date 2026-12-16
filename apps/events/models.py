@@ -49,7 +49,7 @@ class Event(models.Model):
         if not self.qr_registration_token:
             self.qr_registration_token = f"EVT-{uuid.uuid4().hex[:16].upper()}"
         if not self.qr_code_url:
-            self.qr_code_url = f"realsuccess://event/{self.qr_registration_token}"
+            self.qr_code_url = f"https://api.ourrealsuccess.com/join/{self.qr_registration_token}/"
         super().save(*args, **kwargs)
 
     @property

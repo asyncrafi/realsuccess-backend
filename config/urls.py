@@ -15,8 +15,18 @@ from apps.content_settings.views import (
     privacy_policy_page,
     terms_conditions_page,
 )
+from apps.events.views import (
+    SmartJoinLandingView,
+    AppleAppSiteAssociationView,
+    AndroidAssetLinksView,
+)
 
 urlpatterns = [
+    # Smart QR Deep-Link Landing & Universal/App Link Verification
+    path("join/<str:token>/", SmartJoinLandingView.as_view(), name="smart-join-landing"),
+    path(".well-known/apple-app-site-association", AppleAppSiteAssociationView.as_view(), name="apple-app-site-association"),
+    path(".well-known/assetlinks.json", AndroidAssetLinksView.as_view(), name="android-assetlinks"),
+
     # Public Compliance Web Pages (Apple App Store & Google Play Store)
     path("privacy/", privacy_policy_page, name="public-privacy"),
     path("privacy-policy/", privacy_policy_page, name="public-privacy-policy"),
