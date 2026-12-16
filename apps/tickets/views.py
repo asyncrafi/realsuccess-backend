@@ -199,6 +199,17 @@ class TicketScanValidateView(BaseResponseMixin, generics.GenericAPIView):
             ticket.check_in(staff_user=request.user)
             attended_count = ticket.event.tickets.filter(check_in_status="Checked In").count()
 
+        from apps.core.utils.webhooks import dispatch_webhook
+        dispatch_webhook("ticket.attended", {
+            "ticket_id": ticket.ticket_id,
+            "event_id": ticket.event_id,
+            "event_name": ticket.event.name if ticket.event else "",
+            "attendee_name": ticket.attendee_name,
+            "attendee_email": ticket.attendee_email,
+            "checked_in_at": ticket.checked_in_at.isoformat() if ticket.checked_in_at else None,
+            "checked_in_by": request.user.email if request.user.is_authenticated else None,
+        })
+
         return Response(
             {
                 "success": True,

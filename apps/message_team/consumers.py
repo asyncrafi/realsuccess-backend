@@ -407,6 +407,34 @@ class ChatConsumer(AsyncWebsocketConsumer):
             elif conv.user:
                 await self.channel_layer.group_send(f"chat_user_{conv.user.id}", payload)
 
+        elif msg_type in ("call_offer", "call_answer", "call_ice_candidate", "call_ringing", "call_reject", "call_end"):
+            if not self.user or not self.user.is_authenticated:
+                await self.send(text_data=json.dumps({
+                    "type": "error",
+                    "code": "AUTH_REQUIRED",
+                    "message": "Authentication required for calling.",
+                }))
+                return
+
+            display_name, _, _ = await database_sync_to_async(get_attendee_display_info)(self.user)
+            call_payload = {
+                "type": "webrtc_signal_event",
+                "signal_type": msg_type,
+                "from_user_id": self.user.id,
+                "from_name": "RealSuccess Staff" if self.user.is_staff else display_name,
+                "from_is_staff": bool(self.user.is_staff),
+                "call_type": data.get("call_type", "audio"),
+                "sdp": data.get("sdp"),
+                "candidate": data.get("candidate"),
+                "conversation_id": data.get("conversation_id"),
+            }
+            if self.user.is_staff:
+                target_uid = data.get("target_user_id")
+                if target_uid:
+                    await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
+            else:
+                await self.channel_layer.group_send("chat_admin", call_payload)
+
         elif msg_type == "delete_message":
             if not self.user or not self.user.is_authenticated:
                 await self.send(text_data=json.dumps({
@@ -452,6 +480,34 @@ class ChatConsumer(AsyncWebsocketConsumer):
             elif conv.user:
                 await self.channel_layer.group_send(f"chat_user_{conv.user.id}", payload)
 
+        elif msg_type in ("call_offer", "call_answer", "call_ice_candidate", "call_ringing", "call_reject", "call_end"):
+            if not self.user or not self.user.is_authenticated:
+                await self.send(text_data=json.dumps({
+                    "type": "error",
+                    "code": "AUTH_REQUIRED",
+                    "message": "Authentication required for calling.",
+                }))
+                return
+
+            display_name, _, _ = await database_sync_to_async(get_attendee_display_info)(self.user)
+            call_payload = {
+                "type": "webrtc_signal_event",
+                "signal_type": msg_type,
+                "from_user_id": self.user.id,
+                "from_name": "RealSuccess Staff" if self.user.is_staff else display_name,
+                "from_is_staff": bool(self.user.is_staff),
+                "call_type": data.get("call_type", "audio"),
+                "sdp": data.get("sdp"),
+                "candidate": data.get("candidate"),
+                "conversation_id": data.get("conversation_id"),
+            }
+            if self.user.is_staff:
+                target_uid = data.get("target_user_id")
+                if target_uid:
+                    await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
+            else:
+                await self.channel_layer.group_send("chat_admin", call_payload)
+
     async def chat_message_event(self, event):
         """Forwards broadcast message to WebSocket client with per-recipient isSender flag."""
         msg_data = dict(event["message"])
@@ -493,4 +549,24 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "message_id": event["message_id"],
             "last_message": event.get("last_message", ""),
             "last_message_time": event.get("last_message_time", ""),
+        }))
+
+    async def announcement_event(self, event):
+        """Forwards real-time market announcement to connected clients."""
+        await self.send(text_data=json.dumps({
+            "type": "new_announcement",
+            "announcement": event["announcement"],
+        }))
+
+    async def webrtc_signal_event(self, event):
+        """Relays P2P WebRTC call signaling between Admin and Attendee."""
+        await self.send(text_data=json.dumps({
+            "type": event["signal_type"],
+            "from_user_id": event["from_user_id"],
+            "from_name": event["from_name"],
+            "from_is_staff": event["from_is_staff"],
+            "call_type": event.get("call_type", "audio"),
+            "sdp": event.get("sdp"),
+            "candidate": event.get("candidate"),
+            "conversation_id": event.get("conversation_id"),
         }))

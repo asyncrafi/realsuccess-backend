@@ -19,6 +19,21 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
     ordering_fields = ["created_at", "priority", "title"]
     ordering = ["-created_at"]
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        user = self.request.user
+        if user.is_authenticated and not user.is_staff and not self.request.query_params.get("event"):
+            from django.db.models import Q
+            from apps.tickets.models import Ticket
+            joined_event_ids = list(
+                Ticket.objects.filter(
+                    Q(user=user) | Q(attendee_email__iexact=user.email)
+                ).values_list("event_id", flat=True).distinct()
+            )
+            if joined_event_ids:
+                queryset = queryset.filter(event_id__in=joined_event_ids, status="Published")
+        return queryset
+
     def list(self, request, *args, **kwargs):
         queryset = self.filter_queryset(self.get_queryset())
         page = self.paginate_queryset(queryset)
@@ -33,8 +48,51 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         announcement = serializer.save()
+
+        uploaded_file = request.FILES.get("file") or request.FILES.get("attachment")
+        if uploaded_file:
+            import os
+            ext = os.path.splitext(uploaded_file.name)[1].lower()
+            if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".heic"):
+                ftype = "Image"
+            elif ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
+                ftype = "Video"
+            elif ext == ".pdf":
+                ftype = "PDF"
+            else:
+                ftype = "Document"
+
+            size_bytes = getattr(uploaded_file, "size", 0) or 0
+            if size_bytes >= 1024 * 1024:
+                fsize = f"{size_bytes / (1024 * 1024):.1f} MB"
+            else:
+                fsize = f"{max(1, size_bytes // 1024)} KB"
+
+            AnnouncementAttachment.objects.create(
+                announcement=announcement,
+                name=uploaded_file.name,
+                file=uploaded_file,
+                file_type=ftype,
+                size=fsize,
+            )
+
+        data = self.get_serializer(announcement).data
+
+        # Broadcast real-time announcement to connected clients
+        try:
+            from channels.layers import get_channel_layer
+            from asgiref.sync import async_to_sync
+            cl = get_channel_layer()
+            if cl:
+                async_to_sync(cl.group_send)("chat_event_group", {
+                    "type": "announcement_event",
+                    "announcement": data,
+                })
+        except Exception:
+            pass
+
         return self.created_response(
-            data=self.get_serializer(announcement).data,
+            data=data,
             message="Announcement created successfully"
         )
 

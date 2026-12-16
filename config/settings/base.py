@@ -236,3 +236,6 @@ CHANNEL_LAYERS = {
         },
     },
 }
+
+# Webhook Integration (comma-separated URLs for third-party tools)
+WEBHOOK_URLS = env("WEBHOOK_URLS", default="")
