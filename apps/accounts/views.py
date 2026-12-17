@@ -330,6 +330,9 @@ class LoginView(BaseResponseMixin, generics.GenericAPIView):
                     "user": {
                         "id": user.id,
                         "email": user.email,
+                        "name": user.profile.name if hasattr(user, "profile") and user.profile else "",
+                        "is_staff": bool(user.is_staff),
+                        "role": "advisor" if user.is_staff else "attendee",
                     }
                 },
                 message="Login successful"

@@ -457,8 +457,29 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 target_uid = data.get("target_user_id")
                 if target_uid:
                     await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
+                    if msg_type == "call_offer":
+                        from apps.core.utils.push_notifications import send_push_to_users
+                        await database_sync_to_async(send_push_to_users)(
+                            [int(target_uid)],
+                            title="Incoming Call",
+                            body="RealSuccess Staff is calling you...",
+                            data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                        )
             else:
                 await self.channel_layer.group_send("chat_admin", call_payload)
+                if msg_type == "call_offer":
+                    from apps.core.utils.push_notifications import send_push_to_users
+                    from django.contrib.auth import get_user_model
+                    U = get_user_model()
+                    staff_ids = await database_sync_to_async(
+                        lambda: list(U.objects.filter(is_staff=True, is_active=True).values_list("id", flat=True))
+                    )()
+                    await database_sync_to_async(send_push_to_users)(
+                        staff_ids,
+                        title=f"Incoming Call from {display_name}",
+                        body="Tap to answer in RealSuccess",
+                        data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                    )
 
         elif msg_type == "delete_message":
             if not self.user or not self.user.is_authenticated:
@@ -530,8 +551,29 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 target_uid = data.get("target_user_id")
                 if target_uid:
                     await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
+                    if msg_type == "call_offer":
+                        from apps.core.utils.push_notifications import send_push_to_users
+                        await database_sync_to_async(send_push_to_users)(
+                            [int(target_uid)],
+                            title="Incoming Call",
+                            body="RealSuccess Staff is calling you...",
+                            data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                        )
             else:
                 await self.channel_layer.group_send("chat_admin", call_payload)
+                if msg_type == "call_offer":
+                    from apps.core.utils.push_notifications import send_push_to_users
+                    from django.contrib.auth import get_user_model
+                    U = get_user_model()
+                    staff_ids = await database_sync_to_async(
+                        lambda: list(U.objects.filter(is_staff=True, is_active=True).values_list("id", flat=True))
+                    )()
+                    await database_sync_to_async(send_push_to_users)(
+                        staff_ids,
+                        title=f"Incoming Call from {display_name}",
+                        body="Tap to answer in RealSuccess",
+                        data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                    )
 
     async def chat_message_event(self, event):
         """Forwards broadcast message to WebSocket client with per-recipient isSender flag."""
