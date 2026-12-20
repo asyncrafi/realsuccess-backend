@@ -279,7 +279,7 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
                 [conv.user_id],
                 title="RealSuccess Staff",
                 body=preview,
-                data={"type": "chat_message", "conversation_id": str(conv.id)},
+                data={"type": "new_message", "conversation_id": str(conv.id)},
             )
         elif not is_staff:
             U = get_user_model()
@@ -288,7 +288,7 @@ def save_chat_message_sync(user, raw_member_id, text, attachment_url=""):
                 staff_ids,
                 title=sender_name,
                 body=preview,
-                data={"type": "chat_message", "conversation_id": str(conv.id)},
+                data={"type": "new_message", "conversation_id": str(conv.id)},
             )
     except Exception:
         pass
