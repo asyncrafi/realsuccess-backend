@@ -381,6 +381,13 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "user_id": self.user.id if (self.user and self.user.is_authenticated) else None,
         }))
 
+        if self.user and self.user.is_authenticated:
+            from django.core.cache import cache
+            cache_key = "pending_call_admin" if self.user.is_staff else f"pending_call_user_{self.user.id}"
+            pending_offer = await database_sync_to_async(cache.get)(cache_key)
+            if pending_offer:
+                await self.webrtc_signal_event(pending_offer)
+
     async def disconnect(self, close_code):
         for group_name in self.groups_joined:
             await self.channel_layer.group_discard(group_name, self.channel_name)
@@ -453,9 +460,16 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "candidate": data.get("candidate"),
                 "conversation_id": data.get("conversation_id"),
             }
+            from django.core.cache import cache
             if self.user.is_staff:
                 target_uid = data.get("target_user_id")
                 if target_uid:
+                    target_cache_key = f"pending_call_user_{target_uid}"
+                    if msg_type == "call_offer":
+                        await database_sync_to_async(cache.set)(target_cache_key, call_payload, 45)
+                    elif msg_type in ("call_answer", "call_reject", "call_end"):
+                        await database_sync_to_async(cache.delete)(target_cache_key)
+                        await database_sync_to_async(cache.delete)("pending_call_admin")
                     await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
                     if msg_type == "call_offer":
                         from apps.core.utils.push_notifications import send_push_to_users
@@ -463,9 +477,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
                             [int(target_uid)],
                             title="Incoming Call",
                             body="RealSuccess Staff is calling you...",
-                            data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                            data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": "RealSuccess Staff"},
                         )
             else:
+                if msg_type == "call_offer":
+                    await database_sync_to_async(cache.set)("pending_call_admin", call_payload, 45)
+                elif msg_type in ("call_answer", "call_reject", "call_end"):
+                    await database_sync_to_async(cache.delete)("pending_call_admin")
+                    await database_sync_to_async(cache.delete)(f"pending_call_user_{self.user.id}")
                 await self.channel_layer.group_send("chat_admin", call_payload)
                 if msg_type == "call_offer":
                     from apps.core.utils.push_notifications import send_push_to_users
@@ -478,7 +497,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         staff_ids,
                         title=f"Incoming Call from {display_name}",
                         body="Tap to answer in RealSuccess",
-                        data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                        data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": display_name},
                     )
 
         elif msg_type == "delete_message":
@@ -547,9 +566,16 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "candidate": data.get("candidate"),
                 "conversation_id": data.get("conversation_id"),
             }
+            from django.core.cache import cache
             if self.user.is_staff:
                 target_uid = data.get("target_user_id")
                 if target_uid:
+                    target_cache_key = f"pending_call_user_{target_uid}"
+                    if msg_type == "call_offer":
+                        await database_sync_to_async(cache.set)(target_cache_key, call_payload, 45)
+                    elif msg_type in ("call_answer", "call_reject", "call_end"):
+                        await database_sync_to_async(cache.delete)(target_cache_key)
+                        await database_sync_to_async(cache.delete)("pending_call_admin")
                     await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
                     if msg_type == "call_offer":
                         from apps.core.utils.push_notifications import send_push_to_users
@@ -557,9 +583,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
                             [int(target_uid)],
                             title="Incoming Call",
                             body="RealSuccess Staff is calling you...",
-                            data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                            data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": "RealSuccess Staff"},
                         )
             else:
+                if msg_type == "call_offer":
+                    await database_sync_to_async(cache.set)("pending_call_admin", call_payload, 45)
+                elif msg_type in ("call_answer", "call_reject", "call_end"):
+                    await database_sync_to_async(cache.delete)("pending_call_admin")
+                    await database_sync_to_async(cache.delete)(f"pending_call_user_{self.user.id}")
                 await self.channel_layer.group_send("chat_admin", call_payload)
                 if msg_type == "call_offer":
                     from apps.core.utils.push_notifications import send_push_to_users
@@ -572,7 +603,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         staff_ids,
                         title=f"Incoming Call from {display_name}",
                         body="Tap to answer in RealSuccess",
-                        data={"type": "call_offer", "from_user_id": str(self.user.id)},
+                        data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": display_name},
                     )
 
     async def chat_message_event(self, event):
