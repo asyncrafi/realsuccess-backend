@@ -5,7 +5,7 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.layers import get_channel_layer
 from asgiref.sync import async_to_sync
 from django.utils import timezone
-from .models import TeamMember, Conversation, ChatMessage
+from .models import TeamMember, Conversation, ChatMessage, CallLog
 
 
 def ensure_default_team_members():
@@ -355,6 +355,129 @@ def broadcast_message_deleted_sync(conv, message_id, last_message="", last_messa
         async_to_sync(channel_layer.group_send)(f"chat_user_{conv.user.id}", payload)
 
 
+def _resolve_call_conversation(user, target_user_id=None, conversation_id=None):
+    conv = None
+    if conversation_id:
+        try:
+            conv_uuid = uuid.UUID(str(conversation_id))
+            conv = Conversation.objects.filter(id=conv_uuid).first()
+        except (ValueError, TypeError):
+            conv = None
+    if conv is None:
+        uid = target_user_id if (user and user.is_staff) else (user.id if user else None)
+        if uid:
+            conv = (
+                Conversation.objects.filter(user_id=uid, channel_type="direct-staff")
+                .order_by("-updated_at")
+                .first()
+            )
+            if conv is None:
+                from django.contrib.auth import get_user_model
+                target_u = get_user_model().objects.filter(id=uid).first()
+                if target_u:
+                    staff_member = ensure_default_team_members()
+                    conv, _ = Conversation.objects.get_or_create(
+                        team_member=staff_member,
+                        user=target_u,
+                        channel_type="direct-staff",
+                        defaults={"event": staff_member.event},
+                    )
+    return conv
+
+
+def record_call_event_sync(user, msg_type, target_user_id=None, call_type="audio", conversation_id=None):
+    """Persists CallLog lifecycle and posts a call-summary bubble into ChatMessage."""
+    if not user or not user.is_authenticated:
+        return
+    if msg_type not in ("call_offer", "call_answer", "call_reject", "call_end"):
+        return
+
+    from django.core.cache import cache
+    from django.contrib.auth import get_user_model
+
+    conv = _resolve_call_conversation(user, target_user_id=target_user_id, conversation_id=conversation_id)
+    cache_key = f"active_call_log_{conv.id}" if conv else f"active_call_log_u_{target_user_id or user.id}"
+
+    if msg_type == "call_offer":
+        receiver = None
+        if user.is_staff and target_user_id:
+            receiver = get_user_model().objects.filter(id=target_user_id).first()
+        elif not user.is_staff:
+            receiver = get_user_model().objects.filter(is_staff=True, is_active=True).first()
+        log = CallLog.objects.create(
+            conversation=conv,
+            caller=user,
+            receiver=receiver,
+            initiated_by_staff=bool(user.is_staff),
+            call_type=(call_type or "audio").lower()[:16],
+            status="ringing",
+        )
+        cache.set(cache_key, str(log.id), 3600)
+        return
+
+    log = None
+    log_id = cache.get(cache_key)
+    if log_id:
+        log = CallLog.objects.filter(id=log_id).first()
+    if log is None and conv is not None:
+        log = CallLog.objects.filter(conversation=conv, status__in=["ringing", "answered"]).order_by("-started_at").first()
+    if log is None:
+        return
+
+    if msg_type == "call_answer":
+        if log.status == "ringing":
+            log.status = "answered"
+            log.answered_at = timezone.now()
+            log.save(update_fields=["status", "answered_at"])
+        return
+
+    # call_reject or call_end
+    cache.delete(cache_key)
+    if log.status not in ("ringing", "answered"):
+        return
+
+    now = timezone.now()
+    log.ended_at = now
+    if msg_type == "call_reject":
+        log.status = "declined"
+    elif log.answered_at:
+        log.status = "ended"
+        log.duration_seconds = max(0, int((now - log.answered_at).total_seconds()))
+    else:
+        log.status = "missed"
+    log.save(update_fields=["status", "ended_at", "duration_seconds"])
+
+    target_conv = log.conversation or conv
+    if target_conv:
+        call_label = "Video call" if log.call_type == "video" else "Audio call"
+        if log.status == "ended":
+            mins, secs = divmod(log.duration_seconds, 60)
+            summary = f"📞 {call_label} • {mins:02d}:{secs:02d}"
+        elif log.status == "declined":
+            summary = f"📞 {call_label} declined"
+        else:
+            summary = f"📞 Missed {log.call_type} call"
+
+        if log.initiated_by_staff:
+            sender_name = "RealSuccess Staff"
+        elif log.caller:
+            sender_name, _, _ = get_attendee_display_info(log.caller)
+        else:
+            sender_name = "Attendee"
+
+        msg = ChatMessage.objects.create(
+            conversation=target_conv,
+            sender_user=log.caller,
+            sender_staff=target_conv.team_member if log.initiated_by_staff else None,
+            sender_name=sender_name,
+            text=summary,
+            is_sender=log.initiated_by_staff,
+            is_read=False,
+        )
+        target_conv.save(update_fields=["updated_at"])
+        broadcast_chat_message_sync(target_conv, msg)
+
+
 class ChatConsumer(AsyncWebsocketConsumer):
     async def connect(self):
         self.user = self.scope.get("user")
@@ -461,6 +584,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "conversation_id": data.get("conversation_id"),
             }
             from django.core.cache import cache
+            if msg_type in ("call_offer", "call_answer", "call_reject", "call_end"):
+                await database_sync_to_async(record_call_event_sync)(
+                    self.user,
+                    msg_type,
+                    target_user_id=data.get("target_user_id"),
+                    call_type=data.get("call_type", "audio"),
+                    conversation_id=data.get("conversation_id"),
+                )
             if self.user.is_staff:
                 target_uid = data.get("target_user_id")
                 if target_uid:
@@ -581,6 +712,14 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "conversation_id": data.get("conversation_id"),
             }
             from django.core.cache import cache
+            if msg_type in ("call_offer", "call_answer", "call_reject", "call_end"):
+                await database_sync_to_async(record_call_event_sync)(
+                    self.user,
+                    msg_type,
+                    target_user_id=data.get("target_user_id"),
+                    call_type=data.get("call_type", "audio"),
+                    conversation_id=data.get("conversation_id"),
+                )
             if self.user.is_staff:
                 target_uid = data.get("target_user_id")
                 if target_uid:

@@ -7,6 +7,7 @@ from .views import (
     ConversationMessagesView,
     MarkConversationReadView,
     ChatAttachmentUploadView,
+    CallHistoryListView,
 )
 
 app_name = "message_team"
@@ -19,4 +20,5 @@ urlpatterns = [
     path("upload/", ChatAttachmentUploadView.as_view(), name="upload-attachment"),
     path("conversations/<uuid:pk>/messages/", ConversationMessagesView.as_view(), name="conversation-messages"),
     path("conversations/<uuid:pk>/read/", MarkConversationReadView.as_view(), name="conversation-read"),
+    path("call-history/", CallHistoryListView.as_view(), name="call-history"),
 ]

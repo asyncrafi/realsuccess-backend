@@ -112,3 +112,53 @@ class ChatMessage(models.Model):
 
     def __str__(self):
         return f"{self.sender_name}: {self.text[:30]}"
+
+
+class CallLog(models.Model):
+    CALL_TYPE_CHOICES = (
+        ("audio", "Audio"),
+        ("video", "Video"),
+    )
+    STATUS_CHOICES = (
+        ("ringing", "Ringing"),
+        ("answered", "Answered"),
+        ("missed", "Missed"),
+        ("declined", "Declined"),
+        ("ended", "Ended"),
+    )
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    conversation = models.ForeignKey(
+        Conversation,
+        on_delete=models.CASCADE,
+        related_name="call_logs",
+        null=True,
+        blank=True,
+    )
+    caller = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="outgoing_calls",
+    )
+    receiver = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="incoming_calls",
+    )
+    initiated_by_staff = models.BooleanField(default=False)
+    call_type = models.CharField(max_length=16, choices=CALL_TYPE_CHOICES, default="audio")
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="ringing")
+    duration_seconds = models.PositiveIntegerField(default=0)
+    started_at = models.DateTimeField(auto_now_add=True)
+    answered_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+
+    def __str__(self):
+        return f"{self.call_type} call ({self.status}) - {self.duration_seconds}s"

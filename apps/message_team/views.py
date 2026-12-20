@@ -10,7 +10,7 @@ from django.conf import settings
 from django.shortcuts import get_object_or_404
 from django.db.models import Q
 from apps.core.utils.mixins import BaseResponseMixin
-from .models import TeamMember, Conversation
+from .models import TeamMember, Conversation, CallLog
 from .serializers import TeamMemberSerializer, ChatMessageSerializer, SendMessageRequestSerializer
 from .consumers import (
     ensure_default_team_members,
@@ -264,4 +264,83 @@ class DeleteChatMessageView(BaseResponseMixin, APIView):
         return self.success_response(
             data={"message_id": msg_id, "conversation_id": str(conv.id)},
             message="Message deleted successfully",
+        )
+
+
+class CallHistoryListView(BaseResponseMixin, APIView):
+    """
+    Returns 1-on-1 call history for the authenticated user or admin staff.
+    Optional query params: ?conversation_id=<uuid> or ?user_id=<int> (staff only).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        qs = CallLog.objects.select_related("conversation", "caller", "receiver").all()
+        if request.user.is_staff:
+            user_id = request.query_params.get("user_id")
+            if user_id:
+                qs = qs.filter(Q(caller_id=user_id) | Q(receiver_id=user_id) | Q(conversation__user_id=user_id))
+        else:
+            qs = qs.filter(
+                Q(caller=request.user)
+                | Q(receiver=request.user)
+                | Q(conversation__user=request.user)
+            )
+
+        conv_id = request.query_params.get("conversation_id")
+        if conv_id:
+            qs = qs.filter(conversation_id=conv_id)
+
+        results = []
+        for log in qs[:100]:
+            is_outgoing = (
+                (request.user.is_staff and log.initiated_by_staff)
+                or (not request.user.is_staff and not log.initiated_by_staff)
+            )
+            attendee_user = log.receiver if log.initiated_by_staff else log.caller
+            if attendee_user is None and log.conversation and log.conversation.user:
+                attendee_user = log.conversation.user
+
+            if request.user.is_staff:
+                if attendee_user:
+                    peer_name, peer_email, peer_avatar = get_attendee_display_info(attendee_user)
+                    peer_id = attendee_user.id
+                else:
+                    peer_name, peer_email, peer_avatar, peer_id = "Attendee", "", "", None
+            else:
+                peer_name, peer_email, peer_avatar, peer_id = "RealSuccess Staff", "support@ourrealsuccess.com", "", None
+
+            mins, secs = divmod(log.duration_seconds or 0, 60)
+            if log.status == "ended":
+                duration_display = f"{mins:02d}:{secs:02d}"
+            elif log.status == "declined":
+                duration_display = "Declined"
+            elif log.status == "missed":
+                duration_display = "Missed"
+            elif log.status == "answered":
+                duration_display = "In progress"
+            else:
+                duration_display = "Ringing"
+
+            results.append({
+                "id": str(log.id),
+                "conversation_id": str(log.conversation_id) if log.conversation_id else None,
+                "call_type": log.call_type,
+                "status": log.status,
+                "initiated_by_staff": log.initiated_by_staff,
+                "direction": "outgoing" if is_outgoing else "incoming",
+                "peer_user_id": peer_id,
+                "peer_name": peer_name,
+                "peer_email": peer_email,
+                "peer_avatar": peer_avatar,
+                "duration_seconds": log.duration_seconds,
+                "duration_display": duration_display,
+                "started_at": log.started_at.isoformat() if log.started_at else None,
+                "answered_at": log.answered_at.isoformat() if log.answered_at else None,
+                "ended_at": log.ended_at.isoformat() if log.ended_at else None,
+            })
+
+        return self.success_response(
+            data=results,
+            message="Call history retrieved successfully",
         )
