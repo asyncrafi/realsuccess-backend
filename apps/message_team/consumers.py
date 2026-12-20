@@ -477,7 +477,21 @@ class ChatConsumer(AsyncWebsocketConsumer):
                             [int(target_uid)],
                             title="Incoming Call",
                             body="RealSuccess Staff is calling you...",
-                            data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": "RealSuccess Staff"},
+                            data={
+                                "type": "call_offer",
+                                "from_user_id": str(self.user.id),
+                                "from_name": "RealSuccess Staff",
+                                "call_type": str(data.get("call_type", "audio")),
+                                "conversation_id": str(data.get("conversation_id") or ""),
+                            },
+                        )
+                    elif msg_type in ("call_end", "call_reject"):
+                        from apps.core.utils.push_notifications import send_push_to_users
+                        await database_sync_to_async(send_push_to_users)(
+                            [int(target_uid)],
+                            title="",
+                            body="",
+                            data={"type": msg_type, "conversation_id": str(data.get("conversation_id") or "")},
                         )
             else:
                 if msg_type == "call_offer":
@@ -583,7 +597,21 @@ class ChatConsumer(AsyncWebsocketConsumer):
                             [int(target_uid)],
                             title="Incoming Call",
                             body="RealSuccess Staff is calling you...",
-                            data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": "RealSuccess Staff"},
+                            data={
+                                "type": "call_offer",
+                                "from_user_id": str(self.user.id),
+                                "from_name": "RealSuccess Staff",
+                                "call_type": str(data.get("call_type", "audio")),
+                                "conversation_id": str(data.get("conversation_id") or ""),
+                            },
+                        )
+                    elif msg_type in ("call_end", "call_reject"):
+                        from apps.core.utils.push_notifications import send_push_to_users
+                        await database_sync_to_async(send_push_to_users)(
+                            [int(target_uid)],
+                            title="",
+                            body="",
+                            data={"type": msg_type, "conversation_id": str(data.get("conversation_id") or "")},
                         )
             else:
                 if msg_type == "call_offer":

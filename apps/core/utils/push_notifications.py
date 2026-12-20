@@ -54,21 +54,47 @@ def _send_fcm_worker(tokens: list, title: str, body: str, data: dict):
         from firebase_admin import messaging
 
         str_data = {str(k): str(v) for k, v in (data or {}).items()}
+        msg_type = str_data.get("type", "")
+        is_call_signal = msg_type in ("call_offer", "call_end", "call_reject")
+
         for token in tokens:
-            msg = messaging.Message(
-                notification=messaging.Notification(title=title, body=body),
-                data=str_data,
-                token=token,
-                android=messaging.AndroidConfig(
-                    priority="high",
-                    notification=messaging.AndroidNotification(sound="default"),
-                ),
-                apns=messaging.APNSConfig(
-                    payload=messaging.APNSPayload(
-                        aps=messaging.Aps(sound="default"),
+            if is_call_signal:
+                # Data-only on Android so firebaseBackgroundMessageHandler wakes
+                # even when the app is killed and launches the native CallKit ringtone.
+                if title:
+                    str_data.setdefault("title", title)
+                if body:
+                    str_data.setdefault("body", body)
+                apns_aps = (
+                    messaging.Aps(
+                        alert=messaging.ApsAlert(title=title, body=body),
+                        sound="default",
+                        content_available=True,
+                    )
+                    if msg_type == "call_offer"
+                    else messaging.Aps(content_available=True)
+                )
+                msg = messaging.Message(
+                    data=str_data,
+                    token=token,
+                    android=messaging.AndroidConfig(priority="high"),
+                    apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=apns_aps)),
+                )
+            else:
+                msg = messaging.Message(
+                    notification=messaging.Notification(title=title, body=body),
+                    data=str_data,
+                    token=token,
+                    android=messaging.AndroidConfig(
+                        priority="high",
+                        notification=messaging.AndroidNotification(sound="default"),
                     ),
-                ),
-            )
+                    apns=messaging.APNSConfig(
+                        payload=messaging.APNSPayload(
+                            aps=messaging.Aps(sound="default"),
+                        ),
+                    ),
+                )
             try:
                 messaging.send(msg, app=app)
             except Exception as send_err:
