@@ -385,7 +385,7 @@ def _resolve_call_conversation(user, target_user_id=None, conversation_id=None):
     return conv
 
 
-def record_call_event_sync(user, msg_type, target_user_id=None, call_type="audio", conversation_id=None):
+def record_call_event_sync(user, msg_type, target_user_id=None, call_type="audio", conversation_id=None, reason=""):
     """Persists CallLog lifecycle and posts a call-summary bubble into ChatMessage."""
     if not user or not user.is_authenticated:
         return
@@ -454,7 +454,7 @@ def record_call_event_sync(user, msg_type, target_user_id=None, call_type="audio
             mins, secs = divmod(log.duration_seconds, 60)
             summary = f"📞 {call_label} • {mins:02d}:{secs:02d}"
         elif log.status == "declined":
-            summary = f"📞 {call_label} declined"
+            summary = f"📞 {call_label} • Line busy" if reason == "busy" else f"📞 {call_label} declined"
         else:
             summary = f"📞 Missed {log.call_type} call"
 
@@ -582,6 +582,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "sdp": data.get("sdp"),
                 "candidate": data.get("candidate"),
                 "conversation_id": data.get("conversation_id"),
+                "reason": data.get("reason", ""),
             }
             from django.core.cache import cache
             if msg_type in ("call_offer", "call_answer", "call_reject", "call_end"):
@@ -591,6 +592,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     target_user_id=data.get("target_user_id"),
                     call_type=data.get("call_type", "audio"),
                     conversation_id=data.get("conversation_id"),
+                    reason=data.get("reason", ""),
                 )
             if self.user.is_staff:
                 target_uid = data.get("target_user_id")
@@ -600,7 +602,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         await database_sync_to_async(cache.set)(target_cache_key, call_payload, 45)
                     elif msg_type in ("call_answer", "call_reject", "call_end"):
                         await database_sync_to_async(cache.delete)(target_cache_key)
-                        await database_sync_to_async(cache.delete)("pending_call_admin")
+                        if data.get("reason") != "busy":
+                            await database_sync_to_async(cache.delete)("pending_call_admin")
                     await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
                     if msg_type == "call_offer":
                         from apps.core.utils.push_notifications import send_push_to_users
@@ -710,6 +713,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 "sdp": data.get("sdp"),
                 "candidate": data.get("candidate"),
                 "conversation_id": data.get("conversation_id"),
+                "reason": data.get("reason", ""),
             }
             from django.core.cache import cache
             if msg_type in ("call_offer", "call_answer", "call_reject", "call_end"):
@@ -719,6 +723,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                     target_user_id=data.get("target_user_id"),
                     call_type=data.get("call_type", "audio"),
                     conversation_id=data.get("conversation_id"),
+                    reason=data.get("reason", ""),
                 )
             if self.user.is_staff:
                 target_uid = data.get("target_user_id")
@@ -728,7 +733,8 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         await database_sync_to_async(cache.set)(target_cache_key, call_payload, 45)
                     elif msg_type in ("call_answer", "call_reject", "call_end"):
                         await database_sync_to_async(cache.delete)(target_cache_key)
-                        await database_sync_to_async(cache.delete)("pending_call_admin")
+                        if data.get("reason") != "busy":
+                            await database_sync_to_async(cache.delete)("pending_call_admin")
                     await self.channel_layer.group_send(f"chat_user_{target_uid}", call_payload)
                     if msg_type == "call_offer":
                         from apps.core.utils.push_notifications import send_push_to_users
@@ -834,4 +840,5 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "sdp": event.get("sdp"),
             "candidate": event.get("candidate"),
             "conversation_id": event.get("conversation_id"),
+            "reason": event.get("reason", ""),
         }))
