@@ -571,12 +571,17 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 }))
                 return
 
-            display_name, _, _ = await database_sync_to_async(get_attendee_display_info)(self.user)
+            display_name, _, avatar_path = await database_sync_to_async(get_attendee_display_info)(self.user)
+            if avatar_path and avatar_path.startswith("/"):
+                full_avatar = f"https://api.ourrealsuccess.com{avatar_path}"
+            else:
+                full_avatar = avatar_path or ""
             call_payload = {
                 "type": "webrtc_signal_event",
                 "signal_type": msg_type,
                 "from_user_id": self.user.id,
                 "from_name": "RealSuccess Staff" if self.user.is_staff else display_name,
+                "from_avatar": full_avatar,
                 "from_is_staff": bool(self.user.is_staff),
                 "call_type": data.get("call_type", "audio"),
                 "sdp": data.get("sdp"),
@@ -615,6 +620,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                                 "type": "call_offer",
                                 "from_user_id": str(self.user.id),
                                 "from_name": "RealSuccess Staff",
+                                "from_avatar": full_avatar,
                                 "call_type": str(data.get("call_type", "audio")),
                                 "conversation_id": str(data.get("conversation_id") or ""),
                             },
@@ -702,12 +708,17 @@ class ChatConsumer(AsyncWebsocketConsumer):
                 }))
                 return
 
-            display_name, _, _ = await database_sync_to_async(get_attendee_display_info)(self.user)
+            display_name, _, avatar_path = await database_sync_to_async(get_attendee_display_info)(self.user)
+            if avatar_path and avatar_path.startswith("/"):
+                full_avatar = f"https://api.ourrealsuccess.com{avatar_path}"
+            else:
+                full_avatar = avatar_path or ""
             call_payload = {
                 "type": "webrtc_signal_event",
                 "signal_type": msg_type,
                 "from_user_id": self.user.id,
                 "from_name": "RealSuccess Staff" if self.user.is_staff else display_name,
+                "from_avatar": full_avatar,
                 "from_is_staff": bool(self.user.is_staff),
                 "call_type": data.get("call_type", "audio"),
                 "sdp": data.get("sdp"),
@@ -746,6 +757,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
                                 "type": "call_offer",
                                 "from_user_id": str(self.user.id),
                                 "from_name": "RealSuccess Staff",
+                                "from_avatar": full_avatar,
                                 "call_type": str(data.get("call_type", "audio")),
                                 "conversation_id": str(data.get("conversation_id") or ""),
                             },
@@ -835,6 +847,7 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "type": event["signal_type"],
             "from_user_id": event["from_user_id"],
             "from_name": event["from_name"],
+            "from_avatar": event.get("from_avatar", ""),
             "from_is_staff": event["from_is_staff"],
             "call_type": event.get("call_type", "audio"),
             "sdp": event.get("sdp"),
