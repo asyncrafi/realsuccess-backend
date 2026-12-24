@@ -654,6 +654,20 @@ class ChatConsumer(AsyncWebsocketConsumer):
                         data={"type": "call_offer", "from_user_id": str(self.user.id), "from_name": display_name},
                     )
 
+        elif msg_type == "live_typing":
+            # Real-time live draft text visibility: stream what the attendee is
+            # currently typing (even before hitting Send) directly to Admin.
+            if not self.user or not self.user.is_authenticated or self.user.is_staff:
+                return
+            display_name, _, _ = await database_sync_to_async(get_attendee_display_info)(self.user)
+            await self.channel_layer.group_send("chat_admin", {
+                "type": "live_typing_event",
+                "user_id": self.user.id,
+                "attendee_display_name": display_name,
+                "conversation_id": str(data.get("conversation_id") or ""),
+                "text": str(data.get("text") or "")[:1000],
+            })
+
         elif msg_type == "delete_message":
             if not self.user or not self.user.is_authenticated:
                 await self.send(text_data=json.dumps({
@@ -832,6 +846,16 @@ class ChatConsumer(AsyncWebsocketConsumer):
             "message_id": event["message_id"],
             "last_message": event.get("last_message", ""),
             "last_message_time": event.get("last_message_time", ""),
+        }))
+
+    async def live_typing_event(self, event):
+        """Forwards real-time attendee draft text to connected admin clients."""
+        await self.send(text_data=json.dumps({
+            "type": "live_typing",
+            "user_id": event["user_id"],
+            "attendee_display_name": event.get("attendee_display_name", ""),
+            "conversation_id": event.get("conversation_id", ""),
+            "text": event.get("text", ""),
         }))
 
     async def announcement_event(self, event):

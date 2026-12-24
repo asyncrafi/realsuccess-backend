@@ -38,6 +38,8 @@ class AnnouncementSerializer(serializers.ModelSerializer):
     date = serializers.SerializerMethodField()
     attachments = AnnouncementAttachmentSerializer(many=True, read_only=True)
     is_one_way = serializers.SerializerMethodField()
+    is_read = serializers.SerializerMethodField()
+    is_new = serializers.SerializerMethodField()
 
     class Meta:
         model = Announcement
@@ -50,17 +52,31 @@ class AnnouncementSerializer(serializers.ModelSerializer):
             "priority",
             "status",
             "content",
+            "video_url",
             "takeaway_time",
             "takeaway_venue",
             "publishedBy",
             "reading_time",
             "is_new",
+            "is_read",
             "is_one_way",
             "date",
             "attachments",
             "created_at",
             "updated_at",
         ]
+
+    def get_is_read(self, obj):
+        request = self.context.get("request")
+        if request and request.user and request.user.is_authenticated:
+            read_ids = self.context.get("read_announcement_ids")
+            if read_ids is not None:
+                return obj.id in read_ids
+            return obj.reads.filter(user=request.user).exists()
+        return False
+
+    def get_is_new(self, obj):
+        return not self.get_is_read(obj)
 
     def get_eventName(self, obj):
         return obj.event.name if obj.event else "All Events"

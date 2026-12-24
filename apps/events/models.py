@@ -1,7 +1,17 @@
 import datetime
+import secrets
 import uuid
 from django.db import models
 from django.utils import timezone
+
+
+def generate_numeric_event_code():
+    """Generates a unique 6-digit random numeric code (e.g. '482910')."""
+    for _ in range(50):
+        code = f"{secrets.randbelow(900000) + 100000}"
+        if not Event.objects.filter(access_code=code).exists():
+            return code
+    return f"{secrets.randbelow(900000) + 100000}"
 
 
 class Event(models.Model):
@@ -46,6 +56,8 @@ class Event(models.Model):
         return f"{self.name} ({self.access_code})"
 
     def save(self, *args, **kwargs):
+        if not self.access_code:
+            self.access_code = generate_numeric_event_code()
         if not self.qr_registration_token:
             self.qr_registration_token = f"EVT-{uuid.uuid4().hex[:16].upper()}"
         if not self.qr_code_url:

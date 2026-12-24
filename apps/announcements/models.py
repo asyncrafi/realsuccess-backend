@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from apps.events.models import Event
 
@@ -25,6 +26,7 @@ class Announcement(models.Model):
     priority = models.CharField(max_length=50, choices=PRIORITY_CHOICES, default="Important")
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default="Published")
     content = models.TextField(blank=True, default="")
+    video_url = models.URLField(max_length=500, blank=True, default="")
 
     takeaway_time = models.CharField(max_length=100, blank=True, default="Time: 1:30 PM → 2:00 PM")
     takeaway_venue = models.CharField(max_length=100, blank=True, default="Venue: Main Auditorium")
@@ -42,6 +44,24 @@ class Announcement(models.Model):
 
     def __str__(self):
         return f"{self.title} ({self.priority})"
+
+
+class AnnouncementRead(models.Model):
+    announcement = models.ForeignKey(
+        Announcement, on_delete=models.CASCADE, related_name="reads"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="announcement_reads"
+    )
+    read_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ("announcement", "user")
+        verbose_name = "Announcement Read"
+        verbose_name_plural = "Announcement Reads"
+
+    def __str__(self):
+        return f"{self.user_id} read {self.announcement_id}"
 
 
 class AnnouncementAttachment(models.Model):

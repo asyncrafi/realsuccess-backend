@@ -118,7 +118,8 @@ class EventSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         if not validated_data.get("access_code"):
-            validated_data["access_code"] = f"RS-{uuid.uuid4().hex[:6].upper()}"
+            from .models import generate_numeric_event_code
+            validated_data["access_code"] = generate_numeric_event_code()
         if not validated_data.get("start_date"):
             validated_data["start_date"] = timezone.localdate()
         if not validated_data.get("end_date"):

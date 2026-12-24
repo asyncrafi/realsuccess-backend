@@ -1,7 +1,7 @@
 from rest_framework import generics, status, permissions, filters
 from django_filters.rest_framework import DjangoFilterBackend
 from apps.core.utils.mixins import BaseResponseMixin
-from .models import Announcement, AnnouncementAttachment
+from .models import Announcement, AnnouncementAttachment, AnnouncementRead
 from .serializers import (
     AnnouncementSerializer,
     AnnouncementDetailSerializer,
@@ -19,13 +19,25 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
     ordering_fields = ["created_at", "priority", "title"]
     ordering = ["-created_at"]
 
-    def get_queryset(self):
-        queryset = super().get_queryset()
+    def get_serializer_context(self):
+        ctx = super().get_serializer_context()
         user = self.request.user
-        event_param = self.request.query_params.get("event")
+        if user and user.is_authenticated:
+            ctx["read_announcement_ids"] = set(
+                AnnouncementRead.objects.filter(user=user).values_list("announcement_id", flat=True)
+            )
+        return ctx
+
+    def get_queryset(self):
+        queryset = super().get_queryset().order_by("-created_at", "-id")
+        user = self.request.user
+        event_param = (self.request.query_params.get("event") or "").strip()
         if event_param:
-            from django.db.models import Q
-            return queryset.filter(Q(event_id=event_param) | Q(event__isnull=True), status="Published") if (user.is_authenticated and not user.is_staff) else queryset.filter(event_id=event_param)
+            if event_param.lower() in ("all", "global", "general"):
+                queryset = queryset.filter(event__isnull=True)
+            else:
+                from django.db.models import Q
+                return queryset.filter(Q(event_id=event_param) | Q(event__isnull=True), status="Published") if (user.is_authenticated and not user.is_staff) else queryset.filter(event_id=event_param)
 
         if user.is_authenticated and not user.is_staff:
             from django.db.models import Q
@@ -52,18 +64,25 @@ class AnnouncementListCreateView(BaseResponseMixin, generics.ListCreateAPIView):
         return self.success_response(data=serializer.data)
 
     def create(self, request, *args, **kwargs):
+        uploaded_file = request.FILES.get("file") or request.FILES.get("attachment")
+        if uploaded_file:
+            import os
+            ext = os.path.splitext(uploaded_file.name)[1].lower()
+            if ext in (".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v", ".3gp"):
+                return self.error_response(
+                    message="Direct video uploads are not allowed. Please paste a YouTube or Vimeo video link instead.",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                )
+
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         announcement = serializer.save()
 
-        uploaded_file = request.FILES.get("file") or request.FILES.get("attachment")
         if uploaded_file:
             import os
             ext = os.path.splitext(uploaded_file.name)[1].lower()
             if ext in (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".heic"):
                 ftype = "Image"
-            elif ext in (".mp4", ".mov", ".avi", ".mkv", ".webm"):
-                ftype = "Video"
             elif ext == ".pdf":
                 ftype = "PDF"
             else:
@@ -168,5 +187,20 @@ class LatestAnnouncementView(BaseResponseMixin, generics.GenericAPIView):
         if not announcement:
             return self.not_found_response(message="No announcement found")
 
-        serializer = AnnouncementDetailSerializer(announcement)
+        serializer = AnnouncementDetailSerializer(announcement, context={"request": request})
         return self.success_response(data=serializer.data, message="Latest announcement retrieved")
+
+
+class MarkAnnouncementReadView(BaseResponseMixin, generics.GenericAPIView):
+    """Marks an announcement as read for the authenticated user."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    def post(self, request, pk):
+        announcement = Announcement.objects.filter(pk=pk).first()
+        if not announcement:
+            return self.not_found_response(message="Announcement not found")
+        AnnouncementRead.objects.get_or_create(announcement=announcement, user=request.user)
+        return self.success_response(
+            data={"id": announcement.id, "is_read": True, "is_new": False},
+            message="Announcement marked as read",
+        )

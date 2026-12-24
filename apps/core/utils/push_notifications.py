@@ -51,6 +51,7 @@ def _send_fcm_worker(tokens: list, title: str, body: str, data: dict):
         return
 
     try:
+        import datetime
         from firebase_admin import messaging
 
         str_data = {str(k): str(v) for k, v in (data or {}).items()}
@@ -60,7 +61,7 @@ def _send_fcm_worker(tokens: list, title: str, body: str, data: dict):
         for token in tokens:
             if is_call_signal:
                 # Data-only on Android so firebaseBackgroundMessageHandler wakes
-                # even when the app is killed and launches the native CallKit ringtone.
+                # even when the phone is locked or app is killed.
                 if title:
                     str_data.setdefault("title", title)
                 if body:
@@ -74,11 +75,22 @@ def _send_fcm_worker(tokens: list, title: str, body: str, data: dict):
                     if msg_type == "call_offer"
                     else messaging.Aps(content_available=True)
                 )
+                apns_headers = {
+                    "apns-priority": "10" if msg_type == "call_offer" else "5",
+                    "apns-push-type": "alert" if msg_type == "call_offer" else "background",
+                }
                 msg = messaging.Message(
                     data=str_data,
                     token=token,
-                    android=messaging.AndroidConfig(priority="high"),
-                    apns=messaging.APNSConfig(payload=messaging.APNSPayload(aps=apns_aps)),
+                    android=messaging.AndroidConfig(
+                        priority="high",
+                        ttl=datetime.timedelta(seconds=45),
+                        direct_boot_ok=True,
+                    ),
+                    apns=messaging.APNSConfig(
+                        headers=apns_headers,
+                        payload=messaging.APNSPayload(aps=apns_aps),
+                    ),
                 )
             else:
                 msg = messaging.Message(
@@ -90,15 +102,17 @@ def _send_fcm_worker(tokens: list, title: str, body: str, data: dict):
                         notification=messaging.AndroidNotification(sound="default"),
                     ),
                     apns=messaging.APNSConfig(
+                        headers={"apns-priority": "10"},
                         payload=messaging.APNSPayload(
                             aps=messaging.Aps(sound="default"),
                         ),
                     ),
                 )
             try:
-                messaging.send(msg, app=app)
+                resp = messaging.send(msg, app=app)
+                print(f"✅ [FCM Sent] type={msg_type or 'general'} id={resp}", flush=True)
             except Exception as send_err:
-                print(f"⚠️ [FCM Send Warning] {send_err}", flush=True)
+                print(f"⚠️ [FCM Send Warning] type={msg_type or 'general'} err={send_err}", flush=True)
     except Exception as exc:
         print(f"⚠️ [FCM Worker Error] {exc}", flush=True)
 
